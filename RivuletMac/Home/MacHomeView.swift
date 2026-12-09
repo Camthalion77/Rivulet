@@ -17,11 +17,23 @@ struct MacHomeView: View {
 
     private var showHero: Bool { HeroSources.isEnabled }
 
+    private var heroTaskID: [String] {
+        var result: [String] = [
+            String(showHero),
+            String(browse.hasHomeContent)
+        ]
+        result.append(contentsOf: HeroSources.sources.map(\.rawValue))
+        result.append(contentsOf: browse.shelves.map(\.id))
+        result.append(contentsOf: browse.hiddenSidebarLibraries.sorted())
+        result.append(String(browse.heroRefreshes))
+        return result
+    }
+
     var body: some View {
         let hero = showHero ? heroItems : []
         Group {
             if browse.hasHomeContent {
-                MacHeroFeed(rows: browse.homeRows, heroItems: hero, banners: browse.failedServers,
+                MacHeroFeed<EmptyView>(rows: browse.homeRows, heroItems: hero, banners: browse.failedServers,
                             onHeroShown: launchHeroReady, heroSettled: heroFetched, showsYearInReview: true)
             } else {
                 placeholder
@@ -30,8 +42,7 @@ struct MacHomeView: View {
         .navigationTitle("Home")
         // Home shown again: the row should already be the server's.
         .task { await browse.refreshContinueWatchingIfStale() }
-        .task(id: [String(showHero), String(browse.hasHomeContent)] + HeroSources.sources.map(\.rawValue)
-                   + browse.shelves.map(\.id) + browse.hiddenSidebarLibraries.sorted() + ["\(browse.heroRefreshes)"]) {
+        .task(id: heroTaskID) {
             guard showHero else { return }
             // Trending is matched against Home's rows, so a fetch before they arrive settles nothing.
             let withRows = browse.hasHomeContent

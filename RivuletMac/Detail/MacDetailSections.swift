@@ -215,18 +215,39 @@ struct MacDetailInformation: View {
 
     private var rows: [(String, String)] {
         let source = detail?.mediaSources.first
-        return [
-            (String(localized: "Studio"), detail?.studios.joined(separator: ", ")),
-            (String(localized: "Genre"), (detail?.genres.nilIfEmpty ?? item.genres)?.joined(separator: ", ")),
-            (String(localized: "Rated"), detail?.contentRating ?? item.contentRating),
-            (String(localized: "Released"), item.releaseDate.flatMap(Self.formattedDate)),
-            (String(localized: "Runtime"), item.runtimeText),
-            (String(localized: "Aspect Ratio"), source?.aspectRatioLabel),
-            (String(localized: "Audio"), AudioLanguageSummary.text(source?.audioTracks ?? [], name: { LanguageLabel.display($0) })),
-            (String(localized: "Subtitles"), languages(source?.subtitleTracks.map(\.language) ?? []))
-        ].compactMap { label, value in
-            guard let value, !value.isEmpty else { return nil }
-            return (label, value)
+
+        let studio: String? = detail?.studios.joined(separator: ", ")
+        let genres: String? = (detail?.genres.nilIfEmpty ?? item.genres)?.joined(separator: ", ")
+        let rating: String? = detail?.contentRating ?? item.contentRating
+        let released: String? = item.releaseDate.flatMap(Self.formattedDate)
+        let runtime: String? = item.runtimeText
+        let aspectRatio: String? = source?.aspectRatioLabel
+
+        let audio: String? = AudioLanguageSummary.text(
+            source?.audioTracks ?? [],
+            name: { LanguageLabel.display($0) }
+        )
+
+        let subtitles: String? = languages(
+            source?.subtitleTracks.map(\.language) ?? []
+        )
+
+        let candidates: [(String, String?)] = [
+            (String(localized: "Studio"), studio),
+            (String(localized: "Genre"), genres),
+            (String(localized: "Rated"), rating),
+            (String(localized: "Released"), released),
+            (String(localized: "Runtime"), runtime),
+            (String(localized: "Aspect Ratio"), aspectRatio),
+            (String(localized: "Audio"), audio),
+            (String(localized: "Subtitles"), subtitles)
+        ]
+
+        return candidates.compactMap { entry in
+            guard let value = entry.1, !value.isEmpty else {
+                return nil
+            }
+            return (entry.0, value)
         }
     }
 

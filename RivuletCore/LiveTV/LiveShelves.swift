@@ -251,11 +251,31 @@ nonisolated enum LiveShelves {
             ? LiveSuggestions.scores(upcoming.map { ($0, $0.program?.startTime ?? now) },
                                      history: input.viewings, now: now)
             : upcoming.map { _ in 0 }
-        let soon = zip(upcoming, likeness.map { $0 >= LiveSuggestions.threshold ? $0 : 0 })
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1
-                : ($0.0.program?.startTime ?? now) < ($1.0.program?.startTime ?? now) }
-            .prefix(40)
-            .compactMap { candidate, _ in candidate.program.map { LiveCardItem.upcoming($0, on: candidate.channel) } }
+        let adjustedScores = likeness.map { score in
+            score >= LiveSuggestions.threshold ? score : 0
+        }
+
+        let scoredUpcoming = Array(zip(upcoming, adjustedScores))
+
+        let sortedUpcoming = scoredUpcoming.sorted { lhs, rhs in
+            if lhs.1 != rhs.1 {
+                return lhs.1 > rhs.1
+            }
+
+            let lhsStart = lhs.0.program?.startTime ?? now
+            let rhsStart = rhs.0.program?.startTime ?? now
+            return lhsStart < rhsStart
+        }
+
+        let selectedUpcoming = sortedUpcoming.prefix(40)
+
+        let soon: [LiveCardItem] = selectedUpcoming.compactMap { entry in
+            let candidate = entry.0
+            guard let program = candidate.program else {
+                return nil
+            }
+            return LiveCardItem.upcoming(program, on: candidate.channel)
+        }
         if !soon.isEmpty {
             shelves.append(LiveShelf(id: "soon", title: String(localized: "Starting Soon"), items: soon))
         }

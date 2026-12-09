@@ -37,7 +37,7 @@ struct MacRootView: View {
     @AppStorage(MacSettingsKeys.showPlaylists) private var showPlaylists = true
     @AppStorage(MacSettingsKeys.showFavorites) private var showFavorites = false
 
-    var body: some View {
+    private var navigationShell: some View {
         NavigationSplitView {
             sidebar
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
@@ -51,6 +51,10 @@ struct MacRootView: View {
         .focusedSceneValue(\.macSelection, $selection)
         .focusedSceneValue(\.macHistory, history)
         .focusedSceneValue(\.macAccountMenu, MacAccountMenuActions(canSwitchProfile: profiles.hasMultipleProfiles, box: shellBox))
+    }
+
+    private var interactiveShell: some View {
+        navigationShell
         .onOpenURL { if let link = RivuletLink(url: $0) { pendingLink = link } }
         .task(id: linkDeliveryKey) { await deliverLink() }
         .onChange(of: selection) { _, row in
@@ -63,6 +67,10 @@ struct MacRootView: View {
         // Large loads (a large channel list or guide); before the playback host, so the player covers it.
         .overlay(alignment: .top) { LoadingPill() }
         .macPlaybackHost(playback)
+    }
+
+    private var lifecycleShell: some View {
+        interactiveShell
         .task(id: musicKey) { await loadMusicLibraries() }
         .onChange(of: musicLibraries) { _, libraries in
             restoreRow()
@@ -107,6 +115,10 @@ struct MacRootView: View {
             if profiles.needsProfileSelection, profiles.hasLoadedProfiles { choosingProfile = true }
             backgroundedAt = nil
         }
+    }
+
+    var body: some View {
+        lifecycleShell
         // A server or profile switch drops every open page: they hold the old one's items.
         .onChange(of: browse.sessionGeneration) {
             // The playing title belongs to the old server or profile: its reports and Up Next would use the new one.
