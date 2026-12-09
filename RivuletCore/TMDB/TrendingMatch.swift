@@ -17,9 +17,20 @@ enum TrendingMatch {
 
     /// Movies and shows alternating, each list in TMDB's order.
     static func interleave(movies: [TMDBListItem], shows: [TMDBListItem]) -> [TMDBListItem] {
-        (0..<max(movies.count, shows.count)).flatMap { i in
-            (i < movies.count ? [movies[i]] : []) + (i < shows.count ? [shows[i]] : [])
+        var result: [TMDBListItem] = []
+        result.reserveCapacity(movies.count + shows.count)
+        let count = max(movies.count, shows.count)
+
+        for i in 0..<count {
+            if i < movies.count {
+                result.append(movies[i])
+            }
+            if i < shows.count {
+                result.append(shows[i])
+            }
         }
+
+        return result
     }
 
     /// Owned item ids (`owned` maps `key` to an item id) in trending order, each once, at most `limit`.
