@@ -1,0 +1,26 @@
+name: Rivulet TV for Mac
+on:
+  push:
+    branches: [compatibility/mavericks-tv]
+    paths: ['RivuletTVMac/**', '.github/workflows/mavericks-tv.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mavericks-tv-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            RivuletTVMac
+            Branding
+      - name: Check catalog and Intel deployment target
+        run: bash RivuletTVMac/test.sh
