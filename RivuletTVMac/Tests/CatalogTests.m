@@ -1,4 +1,4 @@
-#import "../Catalog.h"
+#import "../Server.h"
 
 int main(void) {
     @autoreleasepool {
@@ -22,6 +22,11 @@ int main(void) {
         NSDictionary *series = RVMediaBrowserItems(@[@{@"Id":@"123",@"Name":@"Show",@"Type":@"Series",
             @"UserData":@{@"PlaybackPositionTicks":@120000000}}])[0];
         NSCAssert(RVFolder(series) && [series[@"position"] isEqual:@12], @"MediaBrowser item");
+        RVServer *client = [[RVServer alloc] initWithSettings:@{@"type":@"Plex",@"base":@"http://example.test:32400",@"token":@"mock-secret"}];
+        NSURL *video = [client stream:item session:@"test" transcode:YES];
+        NSCAssert([video.path hasSuffix:@"start.m3u8"] && [video.query rangeOfString:@"segmentFormat=mpegts"].length, @"AVC HLS");
+        NSCAssert([[client stream:channels[0] session:@"test" transcode:NO].absoluteString isEqual:channels[0][@"stream"]], @"no server token sent to IPTV");
+        [client close];
         NSLog(@"Catalog checks passed");
     }
     return 0;
