@@ -1,0 +1,62 @@
+name: Check the OS X 10.9 SDK
+on:
+  push:
+    branches: [compatibility/mavericks-tv]
+    paths: ['RivuletTVMac/*.m', 'RivuletTVMac/*.h', 'RivuletTVMac/Tests/**', 'RivuletTVMac/Info.plist', '.github/workflows/mavericks-sdk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            RivuletTVMac
+            Branding
+      - name: Fetch the archived Mavericks SDK for the compatibility check
+        uses: actions/checkout@v4
+        with:
+          repository: phracker/MacOSX-SDKs
+          ref: 041600eda65c6a668f66cb7d56b7d1da3e8bcc93
+          path: sdk
+          persist-credentials: false
+          sparse-checkout: MacOSX10.9.sdk
+      - name: Compile against the Mavericks headers and link only the 10.9 libraries
+        working-directory: RivuletTVMac
+        run: |
+          set -euo pipefail
+          if ! command -v ld64.lld-18 >/dev/null || ! command -v clang-18 >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y clang-18 lld-18 llvm-18
+          fi
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          flags=(-target x86_64-apple-macosx10.9 -isysroot "$PWD/../sdk/MacOSX10.9.sdk" -fblocks -fobjc-arc -O2 -Wall -Wno-deprecated-declarations)
+          clang "${flags[@]}" -fsyntax-only Tests/CatalogTests.m
+          pkg="Rivulet TV.app/Contents"
+          mkdir -p "$pkg/MacOS" "$pkg/Resources"
+          clang "${flags[@]}" -fuse-ld=lld -nostdlib -lSystem -lobjc \
+            -framework Foundation -framework AppKit -framework CoreGraphics -framework CoreFoundation \
+            -framework AVFoundation -framework CoreMedia -framework QuartzCore -framework Security \
+            main.m TVView.m Canvas.m Catalog.m Server.m -o "$pkg/MacOS/RivuletTV"
+          llvm-objdump --macho --private-headers "$pkg/MacOS/RivuletTV" | grep -A3 LC_VERSION_MIN_MACOSX | grep -E 'version 10\.9(\.0)?$'
+          llvm-objdump --macho --dylibs-used "$pkg/MacOS/RivuletTV"
+          cp Info.plist "$pkg/"
+          cp ../LICENSE "$pkg/Resources/LICENSE.txt"
+          cp ../Branding/logo_glow_transparent.png "$pkg/Resources/Logo.png"
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct
+          image = Path('../Branding/logo_square_1024.png').read_bytes()
+          Path('Rivulet TV.app/Contents/Resources/AppIcon.icns').write_bytes(
+              struct.pack('>4sI4sI', b'icns', 16+len(image), b'ic10', 8+len(image)) + image)
+          PY
+          zip -qr Rivulet-TV-Intel.zip "Rivulet TV.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rivulet-TV-Intel-unsigned
+          path: RivuletTVMac/Rivulet-TV-Intel.zip
+          retention-days: 14
