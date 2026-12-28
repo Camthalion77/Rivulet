@@ -77,7 +77,10 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
 - (void)back {
     if (_player) { [self stopVideo]; return; }
     if (_drawer) { _drawer = NO; [self redraw]; return; }
-    if (!_stack.count) { [self showMenu]; return; }
+    if (!_stack.count) {
+        if (_busy) { [self reset]; [self display:@[] title:homeTitle error:@"Η φόρτωση ακυρώθηκε."]; }
+        [self showMenu]; return;
+    }
     [self reset];
     NSDictionary *old = _stack.lastObject;
     [_stack removeLastObject];
@@ -214,8 +217,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     } else [self enter:kind];
 }
 - (void)install:(NSDictionary *)settings {
-    if (!RVSaveSettings(settings)) [self notify:@"Η Κλειδοθήκη δεν είναι διαθέσιμη. Η σύνδεση ισχύει μόνο τώρα."];
-    BOOL saved = !_notice.length;
+    BOOL saved = RVSaveSettings(settings);
     [_server close]; _server = [[RVServer alloc] initWithSettings:settings];
     [_images removeAllObjects]; [_loading removeAllObjects];
     [self home];
@@ -332,7 +334,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     }
     while ([s hasSuffix:@"/"]) s = [s substringToIndex:s.length-1];
     if (_server.settings[@"playlist"]) config[@"playlist"] = _server.settings[@"playlist"];
-    config[@"base"] = s; config[@"type"] = _form; config[@"profile"] = [NSUUID UUID].UUIDString;
+    config[@"base"] = s; config[@"type"] = _form; config[@"profile"] = [[NSUUID UUID] UUIDString];
     if ([_form isEqual:@"Plex"]) {
         config[@"token"] = RVTrim([_fields[1] stringValue]);
         [self verify:config]; return;
@@ -357,7 +359,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     return isfinite(seconds) && seconds > 0 ? seconds : [_playing[@"duration"] doubleValue];
 }
 - (void)play:(NSDictionary *)item resume:(BOOL)resume {
-    _playing = item; _session = [NSUUID UUID].UUIDString;
+    _playing = item; _session = [[NSUUID UUID] UUIDString];
     _resume = resume ? [item[@"position"] doubleValue] : 0;
     _retried = _paused = NO;
     [self loadVideo];
@@ -365,7 +367,8 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
 - (void)loadVideo {
     NSURL *url = [_server stream:_playing session:_session transcode:_retried];
     if (!url) { [self stopVideo]; [self notify:@"Ο τίτλος δεν έχει διαθέσιμη ροή."]; return; }
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemFailedToPlayToEndTimeNotification object:nil];
     [_player pause]; [_video removeFromSuperlayer];
     _player = [AVPlayer playerWithURL:url];
     _video = [AVPlayerLayer playerLayerWithPlayer:_player];
@@ -394,7 +397,8 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
 }
 - (void)stopVideo {
     if (_ready && _player) [_server report:_playing session:_session time:self.position state:@"stopped"];
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemFailedToPlayToEndTimeNotification object:nil];
     [_player pause]; [_video removeFromSuperlayer]; _video = nil;
     _player = nil; _playing = nil; _ready = NO; [self redraw];
 }
@@ -448,7 +452,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     if (!item) { [self showMenu]; return; }
     NSString *kind = item[@"kind"];
     if ([kind isEqual:@"server"]) {
-        NSMutableDictionary *config = [@{@"type":@"Plex",@"base":item[@"base"],@"token":item[@"token"],@"profile":[NSUUID UUID].UUIDString} mutableCopy];
+        NSMutableDictionary *config = [@{@"type":@"Plex",@"base":item[@"base"],@"token":item[@"token"],@"profile":[[NSUUID UUID] UUIDString]} mutableCopy];
         if (_server.settings[@"playlist"]) config[@"playlist"] = _server.settings[@"playlist"];
         [self verify:config]; return;
     }
@@ -519,6 +523,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
 }
 - (void)mouseDown:(NSEvent *)event {
     if (_player) { [self toggleVideo]; return; }
+    if (_scale <= 0) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     p.x /= _scale; p.y /= _scale;
     for (NSArray *hit in _hits.reverseObjectEnumerator) {

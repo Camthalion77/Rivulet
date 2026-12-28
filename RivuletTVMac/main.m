@@ -26,7 +26,7 @@
     [edit.submenu addItemWithTitle:@"Αντιγραφή" action:@selector(copy:) keyEquivalent:@"c"];
     [edit.submenu addItemWithTitle:@"Επικόλληση" action:@selector(paste:) keyEquivalent:@"v"];
     [edit.submenu addItemWithTitle:@"Επιλογή όλων" action:@selector(selectAll:) keyEquivalent:@"a"];
-    NSApp.mainMenu = bar;
+    [NSApp setMainMenu:bar];
 }
 
 - (void)buildWindow:(NSRect)rect {
@@ -47,7 +47,7 @@
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     [self menus];
-    NSApp.presentationOptions = NSApplicationPresentationAutoHideDock|NSApplicationPresentationAutoHideMenuBar;
+    [NSApp setPresentationOptions:NSApplicationPresentationAutoHideDock|NSApplicationPresentationAutoHideMenuBar];
     [self buildWindow:[NSScreen mainScreen].frame];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -69,7 +69,7 @@ int main(int argc, const char *argv[]) {
             [app.screen smokeTest:[NSString stringWithUTF8String:argv[2]]];
             return 0;
         }
-        NSApp.delegate = app;
+        [(NSApplication *)NSApp setDelegate:app];
         [NSApp run];
     }
     return 0;

@@ -69,9 +69,11 @@ NSArray *RVPlaylist(NSData *data, NSURL *base) {
     if (!text) text = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
     NSMutableArray *result = [NSMutableArray array];
     NSString *name = @"", *logo = @"", *group = @"";
+    BOOL extended = NO;
     for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
         NSString *s = RVTrim([raw stringByReplacingOccurrencesOfString:@"\uFEFF" withString:@""]);
         if (!s.length) continue;
+        if ([s hasPrefix:@"#EXTM3U"]) { extended = YES; continue; }
         if ([s hasPrefix:@"#EXT-X-"]) { // A single HLS feed, never a list of its segments.
             return base ? @[@{@"kind":@"live", @"title":base.host, @"stream":base.absoluteString}] : @[];
         }
@@ -87,7 +89,7 @@ NSArray *RVPlaylist(NSData *data, NSURL *base) {
             logo = attribute(s, @"tvg-logo");
             group = attribute(s, @"group-title");
         } else if (![s hasPrefix:@"#"]) {
-            NSURL *url = RVWebURL([NSURL URLWithString:s relativeToURL:base].absoluteURL.absoluteString);
+            NSURL *url = extended ? RVWebURL([[[NSURL URLWithString:s relativeToURL:base] absoluteURL] absoluteString]) : RVWebURL(s);
             if (url) {
                 [result addObject:@{@"kind":@"live", @"title":name.length ? name : url.lastPathComponent.length ? url.lastPathComponent : url.host,
                     @"stream":url.absoluteString, @"thumb":RVWebURL(logo).absoluteString ?: @"", @"meta":group}];
@@ -128,7 +130,8 @@ NSArray *RVPlexItems(NSDictionary *container) {
         NSString *title = RVString(raw[@"title"]);
         if ([kind isEqual:@"episode"]) title = subtitle(RVString(raw[@"grandparentTitle"]),raw[@"parentIndex"],raw[@"index"],title);
         NSDictionary *media = array(raw[@"Media"]).firstObject;
-        NSDictionary *part = [media isKindOfClass:[NSDictionary class]] ? array(media[@"Part"]).firstObject : nil;
+        if (![media isKindOfClass:[NSDictionary class]]) media = nil;
+        NSDictionary *part = array(media[@"Part"]).firstObject;
         NSDictionary *genre = array(raw[@"Genre"]).firstObject;
         NSString *art = RVString(raw[@"art"]), *thumb = RVString(raw[@"thumb"]);
         if (!art.length) art = RVString(raw[@"grandparentArt"]);

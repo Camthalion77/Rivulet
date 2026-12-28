@@ -39,7 +39,7 @@ NSString *RVDevice(void) {
     NSUserDefaults *prefs = [NSUserDefaults standardUserDefaults];
     NSString *value = [prefs stringForKey:@"RVDeviceID"];
     if (!value) {
-        value = [NSUUID UUID].UUIDString;
+        value = [[NSUUID UUID] UUIDString];
         [prefs setObject:value forKey:@"RVDeviceID"];
     }
     return value;

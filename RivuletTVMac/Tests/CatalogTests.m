@@ -13,6 +13,8 @@ int main(void) {
         NSCAssert([channels[0][@"stream"] isEqual:@"http://example.test/tv/live.m3u8"], @"relative playlist");
         NSArray *hls = RVPlaylist([@"#EXTM3U\n#EXT-X-TARGETDURATION:6\n0.ts\n1.ts" dataUsingEncoding:NSUTF8StringEncoding],base);
         NSCAssert(hls.count == 1 && [hls[0][@"stream"] isEqual:base.absoluteString], @"HLS is one channel");
+        NSArray *invalid = RVPlaylist([@"<html>Login</html>" dataUsingEncoding:NSUTF8StringEncoding],base);
+        NSCAssert(!invalid.count, @"Reject an HTML response to a playlist request");
         NSDictionary *ep = @{@"type":@"episode",@"ratingKey":@42,@"title":@"Pilot",@"grandparentTitle":@"Series",
             @"parentIndex":@1,@"index":@2,@"viewOffset":@1000,@"duration":@80000,@"summary":[NSNull null],
             @"Media":@[@{@"Part":@[@{@"key":@"/library/parts/3/file.mp4%3Ffmt=4"}]}]};

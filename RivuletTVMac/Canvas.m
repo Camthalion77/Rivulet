@@ -16,7 +16,7 @@ void RVText(NSString *text, NSRect rect, CGFloat size, BOOL bold, CGFloat opacit
     NSFont *font = bold ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
     [text drawWithRect:rect options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingTruncatesLastVisibleLine
              attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:opacity < 0 ? [NSColor blackColor] : RVWhite(opacity),
-                          NSParagraphStyleAttributeName:style} context:nil];
+                          NSParagraphStyleAttributeName:style}];
 }
 void RVFade(NSRect r, CGFloat angle, CGFloat start, CGFloat end) {
     NSColor *a = [NSColor colorWithCalibratedWhite:0 alpha:start], *b = [NSColor colorWithCalibratedWhite:0 alpha:end];
