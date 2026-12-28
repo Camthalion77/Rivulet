@@ -7,11 +7,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: mavericks-tv-${{ github.ref }}
+  group: tv-universal-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   mac:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -24,3 +24,17 @@ jobs:
             Branding
       - name: Check catalog and Intel deployment target
         run: bash RivuletTVMac/test.sh
+      - name: Build, inspect the Mach-O binaries, sign and exercise the TV interface
+        run: bash RivuletTVMac/build.sh --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rivulet-TV-Mac
+          path: RivuletTVMac/build/Rivulet-TV-Mac.zip
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TV-Preview
+          path: RivuletTVMac/build/Home.png
+          if-no-files-found: error
+          retention-days: 7
