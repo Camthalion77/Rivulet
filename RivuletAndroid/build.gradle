@@ -1,0 +1,50 @@
+plugins { id 'com.android.application' version '8.9.2' }
+
+android {
+    namespace 'org.rivulet.tv'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.rivulet.tv.preview'
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes {
+        preview {
+            debuggable false
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+    sourceSets {
+        main.res.srcDir layout.buildDirectory.dir('tvBrand/res')
+        main.assets.srcDir layout.buildDirectory.dir('tvBrand/assets')
+    }
+}
+
+tasks.register('tvResources', Copy) {
+    into layout.buildDirectory.dir('tvBrand')
+    from('../Branding/logo_glow_transparent.png') {
+        into 'res/drawable-nodpi'
+        rename { 'tv_brand.png' }
+    }
+    from('../Branding/logo_square_1024.png') {
+        into 'res/drawable-nodpi'
+        rename { 'tv_icon.png' }
+    }
+    from('../LICENSE') { into 'assets' }
+}
+tasks.named('preBuild').configure { dependsOn 'tvResources' }
+
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.6.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
+    implementation 'androidx.media3:media3-ui:1.6.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

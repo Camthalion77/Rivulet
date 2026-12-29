@@ -1,0 +1,45 @@
+name: Rivulet Android TV
+on:
+  push:
+    branches: [compatibility/android-tv]
+    paths: ['RivuletAndroid/**', '.github/workflows/android-tv.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            RivuletAndroid
+            Branding
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Run catalog tests and package the TV app
+        working-directory: RivuletAndroid
+        run: gradle --no-daemon testPreviewUnitTest assemblePreview
+      - name: Verify the installation package and TV entry point
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          cp RivuletAndroid/build/outputs/apk/preview/*-preview.apk Rivulet-Android-TV.apk
+          "$sdk/apksigner" verify --verbose Rivulet-Android-TV.apk
+          "$sdk/aapt" dump badging Rivulet-Android-TV.apk | tee package-info.txt
+          "$sdk/aapt" dump xmltree Rivulet-Android-TV.apk AndroidManifest.xml > manifest.txt
+          grep -q android.intent.category.LEANBACK_LAUNCHER manifest.txt
+          sha256sum Rivulet-Android-TV.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rivulet-Android-TV
+          path: Rivulet-Android-TV.apk
+          retention-days: 30
+          if-no-files-found: error
