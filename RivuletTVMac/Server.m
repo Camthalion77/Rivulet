@@ -78,11 +78,11 @@ static const NSUInteger pageSize = 60;
     if (self.plex) {
         NSMutableDictionary *headers = [@{@"X-Plex-Client-Identifier":RVDevice(),@"X-Plex-Product":@"Rivulet TV",
             @"X-Plex-Platform":@"MacOSX",@"X-Plex-Device-Name":@"Rivulet TV for Mac",
-            @"X-Plex-Version":@"0.1.0"} mutableCopy];
+            @"X-Plex-Version":@"0.1.1"} mutableCopy];
         if (token.length) headers[@"X-Plex-Token"] = token;
         return headers;
     }
-    NSString *auth = [NSString stringWithFormat:@"MediaBrowser Client=\"Rivulet TV\", Device=\"Mac\", DeviceId=\"%@\", Version=\"0.1.0\"",RVDevice()];
+    NSString *auth = [NSString stringWithFormat:@"MediaBrowser Client=\"Rivulet TV\", Device=\"Mac\", DeviceId=\"%@\", Version=\"0.1.1\"",RVDevice()];
     if (token.length) auth = [auth stringByAppendingFormat:@", Token=\"%@\"",token];
     return @{@"Authorization":auth};
 }

@@ -12,10 +12,10 @@ for size in 16 32 128 256 512; do
     for factor in 1 2; do
         suffix=""
         if [ "$factor" = 2 ]; then suffix="@2x"; fi
-        sips -Z $((size * factor)) ../Branding/logo_square_1024.png --out "build/AppIcon.iconset/icon_${size}x${size}${suffix}.png" >/dev/null
+        cp "../RivuletMac/Assets.xcassets/AppIcon.appiconset/icon_${size}x${size}@${factor}x.png" "build/AppIcon.iconset/icon_${size}x${size}${suffix}.png" >/dev/null
     done
 done
-iconutil -c icns build/AppIcon.iconset -o "$res/AppIcon.icns"
+iconutil -c icns build/AppIcon.iconset -o "$res/RivuletTV.icns"
 
 compile() {
     xcrun clang -arch "$1" -mmacosx-version-min="$2" -O2 -fobjc-arc -fblocks \

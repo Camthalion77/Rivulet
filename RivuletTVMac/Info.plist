@@ -6,9 +6,9 @@
     <key>CFBundleIdentifier</key><string>org.rivulet.tv.mac</string>
     <key>CFBundleName</key><string>Rivulet TV</string>
     <key>CFBundleDisplayName</key><string>Rivulet TV</string>
-    <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleIconFile</key><string>RivuletTV.icns</string>
+    <key>CFBundleShortVersionString</key><string>0.1.1</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>10.9</string>
     <key>LSMinimumSystemVersionByArchitecture</key>

@@ -22,6 +22,7 @@ jobs:
           sparse-checkout: |
             RivuletTVMac
             Branding
+            RivuletMac/Assets.xcassets/AppIcon.appiconset
       - name: Check catalog and Intel deployment target
         run: bash RivuletTVMac/test.sh
       - name: Build, inspect the Mach-O binaries, sign and exercise the TV interface

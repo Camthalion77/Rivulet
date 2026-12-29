@@ -2,7 +2,7 @@ name: Check the OS X 10.9 SDK
 on:
   push:
     branches: [compatibility/mavericks-tv]
-    paths: ['RivuletTVMac/*.m', 'RivuletTVMac/*.h', 'RivuletTVMac/Tests/**', 'RivuletTVMac/Info.plist', '.github/workflows/mavericks-sdk.yml']
+    paths: ['RivuletTVMac/*.m', 'RivuletTVMac/*.h', 'RivuletTVMac/Tests/**', 'RivuletTVMac/pack-icon.py', 'RivuletTVMac/Info.plist', '.github/workflows/mavericks-sdk.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,7 @@ jobs:
           sparse-checkout: |
             RivuletTVMac
             Branding
+            RivuletMac/Assets.xcassets/AppIcon.appiconset
       - name: Fetch the archived Mavericks SDK for the compatibility check
         uses: actions/checkout@v4
         with:
@@ -47,13 +48,9 @@ jobs:
           cp Info.plist "$pkg/"
           cp ../LICENSE "$pkg/Resources/LICENSE.txt"
           cp ../Branding/logo_glow_transparent.png "$pkg/Resources/Logo.png"
-          python3 - <<'PY'
-          from pathlib import Path
-          import struct
-          image = Path('../Branding/logo_square_1024.png').read_bytes()
-          Path('Rivulet TV.app/Contents/Resources/AppIcon.icns').write_bytes(
-              struct.pack('>4sI4sI', b'icns', 16+len(image), b'ic10', 8+len(image)) + image)
-          PY
+          cc -std=c99 -Wall -Werror Tests/MotionTests.c -o "$RUNNER_TEMP/test-motion"
+          "$RUNNER_TEMP/test-motion"
+          python3 pack-icon.py "$pkg/Resources/RivuletTV.icns"
           zip -qr Rivulet-TV-Intel.zip "Rivulet TV.app"
       - uses: actions/upload-artifact@v4
         with:

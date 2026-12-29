@@ -1,8 +1,15 @@
 # Rivulet TV για Mac
 
-Πειραματική έκδοση 0.1 με την πλοήγηση του Rivulet για Apple TV. Ανοίγει σε πλήρη οθόνη. Χρησιμοποιεί Objective-C, AppKit και AVFoundation με χωριστή μεταγλώττιση για Intel (στόχος OS X 10.9) και Apple Silicon (macOS 11). Δεν επηρεάζει τα έργα iOS, tvOS ή Rivulet Mac. Η εκτέλεση σε πραγματικό Mavericks μένει να επιβεβαιωθεί.
+Πειραματική έκδοση 0.1.1 με την πλοήγηση του Rivulet για Apple TV. Ανοίγει σε πλήρη οθόνη. Χρησιμοποιεί Objective-C, AppKit και AVFoundation με χωριστή μεταγλώττιση για Intel (στόχος OS X 10.9) και Apple Silicon (macOS 11). Δεν επηρεάζει τα έργα iOS, tvOS ή Rivulet Mac. Η εκτέλεση σε πραγματικό Mavericks μένει να επιβεβαιωθεί.
+
+## Νέα στην 0.1.1
+
+Το πλευρικό μενού ανοίγει και κλείνει με κίνηση, η επισήμανση ακολουθεί την επιλογή και οι οθόνες εναλλάσσονται ομαλά. Στις εκδόσεις macOS που διαθέτουν «Μείωση κίνησης», η εφαρμογή διαβάζει την προτίμηση κατά την εκκίνηση. Το εικονίδιο προέρχεται από τις δέκα παραλλαγές macOS του Rivulet.
 
 ## Εγκατάσταση
+
+Για Intel υπάρχει το [πακέτο με SDK Mavericks](https://github.com/Camthalion77/Rivulet/actions/workflows/mavericks-sdk.yml) στα Artifacts με όνομα **Rivulet-TV-Intel-unsigned**. Αυτή η έκδοση δεν έχει υπογραφή. Κλείσε την παλιά εφαρμογή και αντικατάστησε μόνο το **Rivulet TV.app**. Το αναγνωριστικό και οι καταχωρίσεις στην Κλειδοθήκη παραμένουν ίδια.
+
 
 Στο [GitHub Actions](https://github.com/Camthalion77/Rivulet/actions/workflows/mavericks-tv.yml?query=branch%3Acompatibility%2Fmavericks-tv), άνοιξε μια επιτυχημένη εκτέλεση με το πλήρες πακέτο. Από τα **Artifacts** κατέβασε το **Rivulet-TV-Mac**. Άνοιξε τα ZIP και σύρε το **Rivulet TV.app** στις Εφαρμογές. Η εφαρμογή φέρει τοπική υπογραφή ad hoc. Δεν διαθέτει υπογραφή Developer ID ή επικύρωση από την Apple.
 

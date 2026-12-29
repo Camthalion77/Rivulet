@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #import "TVView.h"
+#import "Motion.h"
 #import "Server.h"
 #import "Canvas.h"
 #import <AVFoundation/AVFoundation.h>
@@ -23,7 +24,10 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     NSArray *_fields, *_labels;
     NSInteger _row, _column, _button, _choice, _heroIndex;
     NSUInteger _generation;
-    BOOL _drawer, _busy;
+    BOOL _drawer, _busy, _reduceMotion, _framePending;
+    RVMotion _panel, _marker, _lift, _vertical;
+    NSInteger _leavingColumn;
+    CGFloat _menuShift;
     CGFloat _scale, _width, _height, _fromX;
     CFTimeInterval _moved, _noticeUntil;
     NSTimer *_timer;
@@ -41,7 +45,35 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
 - (BOOL)isOpaque { return NO; }
 - (void)redraw { self.needsDisplay = YES; }
 - (void)notify:(NSString *)message { _notice = message; _noticeUntil = now()+4; [self redraw]; }
+// Animate only while the UI is moving. Repeated keys retarget the current frame.
+- (void)nextMotionFrame {
+    if (_framePending || _reduceMotion || _player) return;
+    CFTimeInterval t = now();
+    if (!RVActive(_panel,t) && !RVActive(_marker,t) && !RVActive(_lift,t) &&
+        !RVActive(_vertical,t) && t-_moved >= .6) return;
+    _framePending = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/60),dispatch_get_main_queue(),^{
+        self->_framePending = NO;
+        if (!self->_player) [self redraw];
+    });
+}
+- (void)setDrawerOpen:(BOOL)open {
+    _drawer = open;
+    RVMove(&_panel,open ? 1 : 0,_reduceMotion ? 0 : (open ? .275 : .21),now());
+    [self redraw];
+}
+- (void)blendPage:(CGFloat)duration {
+    if (_reduceMotion || _player || !self.layer) return;
+    CATransition *fade = [CATransition animation];
+    fade.type = kCATransitionFade;
+    fade.duration = duration;
+    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [self.layer addAnimation:fade forKey:@"RivuletPage"];
+}
 - (void)prepare {
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+    _reduceMotion = [workspace respondsToSelector:NSSelectorFromString(@"accessibilityDisplayShouldReduceMotion")] &&
+        [[workspace valueForKey:@"accessibilityDisplayShouldReduceMotion"] boolValue];
     _images = [NSCache new]; _images.totalCostLimit = 72*1024*1024;
     _loading = [NSMutableSet set]; _stack = [NSMutableArray array]; _hits = [NSMutableArray array];
     _logo = [[NSImage alloc] initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"Logo" ofType:@"png"]];
@@ -65,22 +97,26 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
 - (void)reset {
     ++_generation; [_pending close]; _pending = nil;
     [self clearForm];
+    _marker = _lift = _vertical = (RVMotion){0}; _leavingColumn = -1;
+    _panel = (RVMotion){0};
     _drawer = _busy = NO; _message = _notice = nil; _detail = nil;
     _row = -1; _column = _button = _heroIndex = 0; _moved = 0;
     [self redraw];
 }
 - (void)push {
+    [self blendPage:.24];
     [_stack addObject:@{@"rows":_rows,@"page":_page,@"row":@(_row),@"column":@(_column),
         @"button":@(_button),@"heroIndex":@(_heroIndex),@"detail":_detail ?: @{},@"hero":_hero ?: @{},@"message":_message ?: @""}];
     [self reset];
 }
 - (void)back {
     if (_player) { [self stopVideo]; return; }
-    if (_drawer) { _drawer = NO; [self redraw]; return; }
+    if (_drawer) { [self setDrawerOpen:NO]; return; }
     if (!_stack.count) {
         if (_busy) { [self reset]; [self display:@[] title:homeTitle error:@"Η φόρτωση ακυρώθηκε."]; }
         [self showMenu]; return;
     }
+    [self blendPage:.22];
     [self reset];
     NSDictionary *old = _stack.lastObject;
     [_stack removeLastObject];
@@ -107,6 +143,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     return @[];
 }
 - (void)display:(NSArray *)rows title:(NSString *)title error:(NSString *)error {
+    if (_busy) [self blendPage:.23];
     _page = title; _rows = rows ?: @[]; _message = error;
     _heroIndex = _button = _column = 0; _busy = NO;
     _hero = self.heroes.firstObject;
@@ -175,7 +212,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
         action(@"Άνοιγμα αρχείου…",@"file")]];
     if (_server.settings.count) [menu addObject:action(@"Αποσύνδεση όλων",@"disconnect")];
     [menu addObject:action(@"Έξοδος",@"quit")];
-    _menu = menu; _drawer = YES; _choice = 0; [self redraw];
+    _menu = menu; _choice = 0; _marker = (RVMotion){0}; [self setDrawerOpen:YES];
 }
 - (NSString *)listKey {
     NSDictionary *s = _server.settings;
@@ -198,7 +235,8 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     [[NSUserDefaults standardUserDefaults] setObject:items forKey:self.listKey];
 }
 - (void)choose:(NSString *)kind {
-    _drawer = NO;
+    [self setDrawerOpen:NO];
+    if ([kind isEqual:@"home"]) [self blendPage:.21];
     if ([kind isEqual:@"quit"]) { [NSApp terminate:nil]; return; }
     if ([kind isEqual:@"home"]) { [self home]; return; }
     if ([kind isEqual:@"file"]) {
@@ -461,6 +499,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
         if ([button isEqual:@"+"] || [button isEqual:@"✓"]) { [self toggleFavorite]; return; }
         if ([button isEqual:@"›"]) {
             NSArray *heroes = self.heroes;
+            [self blendPage:.29];
             _heroIndex = (_heroIndex+1)%heroes.count; _hero = heroes[_heroIndex]; [self redraw]; return;
         }
         if ([button isEqual:@"↺"]) { [self play:item resume:NO]; return; }
@@ -479,6 +518,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
 - (CGFloat)offset {
     if (_row < 0) return 0;
     CGFloat target = MAX(0,_column-3)*240;
+    if (_reduceMotion) return target;
     CGFloat t = MIN(1,(now()-_moved)/.6);
     // Rivulet/Views/Media/FocusScrollMotion.swift, cubic ease-out.
     return target+(_fromX-target)*pow(1-t,3);
@@ -486,21 +526,37 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
 - (void)moveX:(NSInteger)x y:(NSInteger)y {
     if (_player) { if (x) [self seek:x*10]; else { _hud = now()+3; [self redraw]; } return; }
     if (_drawer) {
-        if (x > 0) _drawer = NO;
-        else _choice = MIN(MAX(_choice+y,0),(NSInteger)_menu.count-1);
+        if (x > 0) [self setDrawerOpen:NO];
+        else {
+            NSInteger to = MIN(MAX(_choice+y,0),(NSInteger)_menu.count-1);
+            if (to != _choice) {
+                _choice = to;
+                RVMove(&_marker,to,_reduceMotion ? 0 : .17,now());
+            }
+        }
     } else if (_form || _busy) return;
     else if (y && _rows.count) {
         NSInteger to = MIN((NSInteger)_rows.count-1,MAX(_hero ? -1 : 0,_row+y));
         if (_row != to) {
+            [self blendPage:.17];
+            _vertical = (RVMotion){y*42,0,now(),_reduceMotion ? 0 : .25};
+            _lift = (RVMotion){0}; _leavingColumn = -1;
             _row = to; _moved = 0;
             _column = _row < 0 ? 0 : MAX(0,MIN(_column,(NSInteger)[self items:_row].count-1));
         }
     } else if (x) {
         if (x < 0 && (_row < 0 ? !_button : !_column)) { [self showMenu]; return; }
-        if (_row < 0) _button = MAX(0,MIN((NSInteger)self.buttons.count-1,_button+x));
+        if (_row < 0) {
+            NSInteger to = MAX(0,MIN((NSInteger)self.buttons.count-1,_button+x));
+            if (to!=_button) [self blendPage:.13];
+            _button = to;
+        }
         else {
+            NSInteger to = MAX(0,MIN((NSInteger)[self items:_row].count-1,_column+x));
+            if (to == _column) return;
             _fromX = self.offset; _moved = now();
-            _column = MAX(0,MIN((NSInteger)[self items:_row].count-1,_column+x));
+            _leavingColumn = _column; _column = to;
+            _lift = (RVMotion){0,1,_moved,_reduceMotion ? 0 : .18};
         }
     }
     [self redraw];
@@ -519,6 +575,10 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     }
 }
 - (void)hit:(NSRect)rect row:(NSInteger)row index:(NSInteger)index {
+    if (row == -2) {
+        if (!_drawer) return;
+        rect.origin.x += _menuShift;
+    }
     [_hits addObject:@[[NSValue valueWithRect:rect],@(row),@(index)]];
 }
 - (void)mouseDown:(NSEvent *)event {
@@ -529,6 +589,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     for (NSArray *hit in _hits.reverseObjectEnumerator) {
         if (!NSPointInRect(p,[hit[0] rectValue])) continue;
         NSInteger r = [hit[1] integerValue], i = [hit[2] integerValue];
+        if (_drawer != (r == -2)) continue;
         if (r == -4) { [self back]; return; }
         if (r == -3) { [self showMenu]; return; }
         if (r == -2) _choice = i;
@@ -552,6 +613,8 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     [_server image:item hero:hero reply:^(NSData *data,NSString *error) {
         NSImage *image = data.length ? [[NSImage alloc] initWithData:data] : nil;
         [self->_loading removeObject:key];
+        if (hero && image && !self->_drawer && !self->_form &&
+            [path isEqual:self.selected[@"art"]]) [self blendPage:.23];
         [self->_images setObject:image ?: (id)[NSNull null] forKey:key cost:image ? (NSUInteger)(image.size.width*image.size.height*4) : 1];
         [self redraw];
     }];
@@ -591,6 +654,8 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     }
 }
 - (void)drawShelves:(CGFloat)y {
+    y += RVSample(_vertical,now());
+    CGFloat lift = _lift.end == 1 ? RVSample(_lift,now()) : 1;
     NSInteger first = MAX(0,_row);
     for (NSInteger row=first; row<(NSInteger)_rows.count && y < _height; row++,y+=218) {
         NSArray *items = [self items:row];
@@ -603,9 +668,10 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
             NSDictionary *item = items[i];
             BOOL focused = row == _row && i == _column && !_drawer;
             NSRect tile = NSMakeRect(x,y+40,216,122);
-            if (focused) {
-                tile = NSInsetRect(tile,-7,-4);
-                RVBox(NSInsetRect(tile,-3,-3),15,RVWhite(1));
+            CGFloat emphasis = focused ? lift : (row == _row && i == _leavingColumn && !_drawer ? 1-lift : 0);
+            if (emphasis > 0) {
+                tile = NSInsetRect(tile,-7*emphasis,-4*emphasis);
+                RVBox(NSInsetRect(tile,-3*emphasis,-3*emphasis),15,RVWhite(emphasis));
             }
             RVBox(tile,12,[NSColor colorWithCalibratedRed:.09 green:.155 blue:.19 alpha:1]);
             NSImage *poster = [self art:item hero:NO];
@@ -625,7 +691,7 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
             [self hit:tile row:row index:i];
         }
     }
-    if (now()-_moved < .6) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/60),dispatch_get_main_queue(),^{ [self redraw]; });
+
 }
 - (void)drawPage {
     NSDictionary *item = self.selected;
@@ -662,21 +728,35 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     [self drawShelves:top ? _height*(_detail ? .92 : .852) : baseline+19];
 }
 - (void)drawMenu {
-    [_hits removeAllObjects];
-    RVBox(NSMakeRect(0,0,_width,_height),0,shade(.42));
-    RVFade(NSMakeRect(0,0,618,_height),0,.99,0);
+    if (_drawer) [_hits removeAllObjects];
+    CGFloat visibility = RVSample(_panel,now());
+    RVBox(NSMakeRect(0,0,_width,_height),0,shade(.42*visibility));
+    [NSGraphicsContext saveGraphicsState];
+    _menuShift = -374*(1-visibility);
+    NSAffineTransform *slide = [NSAffineTransform transform];
+    [slide translateXBy:_menuShift yBy:0]; [slide concat];
+    RVFade(NSMakeRect(0,0,618,_height),0,.99*visibility,0);
     RVBox(NSMakeRect(15,15,350,_height-30),28,shade(.89));
     RVImage(_logo,NSMakeRect(37,34,57,51),0,YES);
     RVText(@"Rivulet",NSMakeRect(103,41,230,44),30,YES,.95,NO);
     CGFloat step = MIN(61,(_height-151)/_menu.count);
+    NSRect highlight = NSMakeRect(30,104+RVSample(_marker,now())*step,320,step-4);
+    RVBox(highlight,highlight.size.height/2,RVWhite(.99));
     for (NSInteger i=0; i<(NSInteger)_menu.count; i++) {
         NSRect r = NSMakeRect(30,104+i*step,320,step-4);
         BOOL selected = i == _choice;
-        if (selected) RVBox(r,r.size.height/2,RVWhite(.99));
-        RVText(_menu[i][@"title"],NSMakeRect(52,NSMidY(r)-13,287,29),20,selected,selected ? -1 : .86,NO);
+        NSRect label = NSMakeRect(52,NSMidY(r)-13,287,29);
+        RVText(_menu[i][@"title"],label,20,selected,.86,NO);
+        if (NSIntersectsRect(highlight,label)) {
+            [NSGraphicsContext saveGraphicsState];
+            [[NSBezierPath bezierPathWithRoundedRect:highlight xRadius:highlight.size.height/2 yRadius:highlight.size.height/2] addClip];
+            RVText(_menu[i][@"title"],label,20,selected,-1,NO);
+            [NSGraphicsContext restoreGraphicsState];
+        }
         [self hit:r row:-2 index:i];
     }
     RVText(@"↑ ↓   Επιλογή       ↵   Άνοιγμα       Esc   Πίσω",NSMakeRect(27,_height-57,320,26),14,NO,.64,YES);
+    [NSGraphicsContext restoreGraphicsState];
 }
 - (void)drawForm {
     [_hits removeAllObjects]; [self backdrop:nil]; RVBox(NSMakeRect(0,0,_width,_height),0,shade(.64));
@@ -717,7 +797,11 @@ static NSDictionary *action(NSString *title, NSString *kind) { return @{@"title"
     NSAffineTransform *transform = [NSAffineTransform transform]; [transform scaleBy:_scale]; [transform concat];
     if (_player) [self drawVideo];
     else if (_form) [self drawForm];
-    else { [self drawPage]; if (_drawer) [self drawMenu]; }
+    else {
+        [self drawPage];
+        if (_drawer || RVSample(_panel,now()) > 0) [self drawMenu];
+        [self nextMotionFrame];
+    }
     if (_notice.length) {
         RVBox(NSMakeRect(_width/2-480,23,960,60),26,shade(.93));
         RVText(_notice,NSMakeRect(_width/2-464,39,928,35),20,YES,1,YES);
