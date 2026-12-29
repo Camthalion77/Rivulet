@@ -63,8 +63,12 @@ with TemporaryDirectory() as temp:
     remote('DPAD_CENTER')
     time.sleep(1)
     def controls():
-        adb('shell','uiautomator','dump','/sdcard/form.xml')
-        return ElementTree.fromstring(adb('exec-out','cat','/sdcard/form.xml'))
+        for _ in range(3):
+            output=adb('shell','uiautomator','dump','/sdcard/form.xml')
+            if b'dumped to' in output:
+                return ElementTree.fromstring(adb('exec-out','cat','/sdcard/form.xml'))
+            time.sleep(.5)
+        raise RuntimeError(output)
     def tap(node):
         x1,y1,x2,y2=map(int,re.findall(r'\d+',node.attrib['bounds']))
         adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
@@ -76,8 +80,14 @@ with TemporaryDirectory() as temp:
     time.sleep(.5)
     if 'mInputShown=true' in adb('shell','dumpsys','input_method').decode(errors='replace'):
         remote('BACK')
-    tap(controls().find(".//node[@resource-id='android:id/button1']"))
-    time.sleep(2)
+    form=controls()
+    take('form')
+    confirm=form.find(".//node[@resource-id='android:id/button1']")
+    if confirm is None:
+        confirm=form.find(".//node[@text='Συνέχεια']")
+    assert confirm is not None, ElementTree.tostring(form,encoding="unicode")
+    tap(confirm)
+    time.sleep(4)
     take('catalog')
     play('wide',True)
     remote('DPAD_DOWN')

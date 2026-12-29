@@ -33,30 +33,44 @@ jobs:
           which sdkmanager avdmanager adb
           java -version
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chown "$(id -un)" /dev/kvm
-          sdkmanager --list > available.txt
-          grep -E 'android-tv;|google-tv;' available.txt | tail -28
-          image=$(awk -F'|' '{gsub(" ","",$1);print $1}' available.txt | grep -E '^system-images;android-(30|31|32|33|34|35|36);android-tv;x86_64$' | sort -u | head -1 || true)
-          if [[ -z "$image" ]]; then image=system-images\;android-30\;android-tv\;x86; fi
+          image='system-images;android-30;android-tv;x86'
           echo "Booting $image"
           sdkmanager "emulator" "$image" >/dev/null
-          avdmanager list device | grep -i tv || true
-          echo no | avdmanager create avd -f -n TV -k "$image" -d tv_1080p
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd="$ANDROID_AVD_HOME/rivulet.avd"
+          avdmanager create avd -f -n rivulet -p "$avd" -k "$image" -d tv_720p <<< no
+          test -s "$avd/config.ini"
+          # Different SDK tool versions default to different locations for the index.
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-30\n' "$avd" > "$ANDROID_AVD_HOME/rivulet.ini"
+          sed -i '/^hw.keyboard\s*=/d' "$avd/config.ini"
+          echo 'hw.keyboard=yes' >> "$avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           adb start-server
-          nohup "$ANDROID_HOME/emulator/emulator" -avd TV -no-snapshot -no-window -no-boot-anim -no-audio -gpu swiftshader -cores 2 -memory 3072 > emulator.log 2>&1 < /dev/null &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd rivulet -no-snapshot -no-window -no-boot-anim -no-audio -gpu swiftshader -cores 2 -memory 3072 > emulator.log 2>&1 < /dev/null &
+          pid=$!
           sudo apt-get -qq update
           sudo apt-get -y -qq install ffmpeg python3-pil > /dev/null
-          timeout 210 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done' || { tail -50 emulator.log; exit 1; }
+          for attempt in {1..80}; do
+            kill -0 "$pid" || { tail -50 emulator.log; exit 1; }
+            if timeout 4 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            sleep 2
+          done
+          timeout 10 adb shell getprop sys.boot_completed | grep -q 1
           adb shell wm size 1280x720
           adb shell wm density 213
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
+          adb shell settings put secure show_ime_with_hard_keyboard 0
           adb install Rivulet-Android-TV.apk
           adb reverse tcp:8765 tcp:8765
           sleep 3
       - name: Exercise the packaged app with a remote and inspect the video bars
         run: |
           set -eo pipefail
-          package=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Rivulet-Android-TV.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          package=$("$aapt" dump badging Rivulet-Android-TV.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          test -n "$package"
           /usr/bin/python3 RivuletAndroid/qa/playback.py "$package"
       - name: Capture emulator diagnostics
         if: failure()
