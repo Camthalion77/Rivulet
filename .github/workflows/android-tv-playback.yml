@@ -1,0 +1,64 @@
+name: Check Android TV playback
+on:
+  push:
+    branches: [compatibility/android-tv]
+    paths: ['RivuletAndroid/qa/**', '.github/workflows/android-tv-playback.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  playback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: RivuletAndroid/qa
+      - name: Fetch this branch's most recent verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=compatibility%2Fandroid-tv&event=push&status=success" --jq '[.workflow_runs[]|select(.path==".github/workflows/android-tv.yml")][0].id')
+          echo "Checking Android TV build $run"
+          gh run download "$run" -n Rivulet-Android-TV
+          sha256sum Rivulet-Android-TV.apk
+      - name: Start an Android TV emulator
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chown "$(id -un)" /dev/kvm
+          sdkmanager --list > available.txt
+          image=$(awk -F'|' '{gsub(" ","",$1);print $1}' available.txt | grep -E '^system-images;android-(30|31|32|33|34|35|36);android-tv;x86_64$' | sort -u | head -1)
+          echo "Booting $image"
+          sdkmanager "emulator" "$image" >/dev/null
+          echo no | avdmanager create avd -f -n TV -k "$image" -d tv_1080p
+          "$ANDROID_HOME/emulator/emulator" -avd TV -no-snapshot -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect -cores 2 -memory 3072 > emulator.log 2>&1 &
+          sudo apt-get -qq update
+          sudo apt-get -y -qq install ffmpeg python3-pil > /dev/null
+          timeout 210 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done' || { tail -50 emulator.log; exit 1; }
+          adb shell wm size 1280x720
+          adb shell wm density 213
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install Rivulet-Android-TV.apk
+          adb reverse tcp:8765 tcp:8765
+          sleep 3
+      - name: Exercise the packaged app with a remote and inspect the video bars
+        run: |
+          set -eo pipefail
+          package=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Rivulet-Android-TV.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          /usr/bin/python3 RivuletAndroid/qa/playback.py "$package"
+      - name: Capture emulator diagnostics
+        if: failure()
+        run: |
+          tail -30 emulator.log || true
+          timeout 12 adb logcat -d -s AndroidRuntime:E ExoPlayerImplInternal:E | tail -65 || true
+          timeout 10 adb exec-out screencap -p > evidence/last.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TV-playback-checks
+          path: evidence/*.png
+          retention-days: 3
