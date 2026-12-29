@@ -33,16 +33,18 @@ jobs:
           which sdkmanager avdmanager adb
           java -version
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chown "$(id -un)" /dev/kvm
-          image='system-images;android-30;android-tv;x86'
+          image='system-images;android-36;android-tv;x86_64'
           echo "Booting $image"
-          sdkmanager "emulator" "$image" >/dev/null
+          sdkmanager --list > available.txt
+          grep -F "$image" available.txt
+          sdkmanager "emulator" "$image" > sdk-install.log || { tail -c 1500 sdk-install.log; exit 1; }
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           avd="$ANDROID_AVD_HOME/rivulet.avd"
           avdmanager create avd -f -n rivulet -p "$avd" -k "$image" -d tv_720p <<< no
           test -s "$avd/config.ini"
           # Different SDK tool versions default to different locations for the index.
-          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-30\n' "$avd" > "$ANDROID_AVD_HOME/rivulet.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-36\n' "$avd" > "$ANDROID_AVD_HOME/rivulet.ini"
           sed -i '/^hw.keyboard\s*=/d' "$avd/config.ini"
           echo 'hw.keyboard=yes' >> "$avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds
@@ -76,8 +78,10 @@ jobs:
         if: failure()
         run: |
           tail -30 emulator.log || true
-          timeout 12 adb logcat -d -s AndroidRuntime:E ExoPlayerImplInternal:E | tail -65 || true
-          timeout 10 adb exec-out screencap -p > evidence/last.png || true
+          if adb get-state 2>/dev/null | grep -q '^device'; then
+            timeout 12 adb logcat -d -s AndroidRuntime:E ExoPlayerImplInternal:E | tail -65 || true
+            timeout 10 adb exec-out screencap -p > evidence/last.png || true
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
