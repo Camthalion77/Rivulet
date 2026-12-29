@@ -11,6 +11,7 @@ import android.widget.*;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import org.json.JSONObject;
 import java.util.*;
 import java.util.concurrent.*;
@@ -68,9 +69,11 @@ public final class TVActivity extends Activity {
         storage=new Storage(this);
         try { server=storage.read(); }
         catch (Exception e) { server=new Server("","","",storage.device); toast("Χρειάζεται νέα σύνδεση."); }
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
         root=new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
         screen=new Screen();
-        root.addView(screen); setContentView(root);
+        root.addView(screen,new FrameLayout.LayoutParams(-1,-1)); setContentView(root);
         home();
     }
     @Override public void onWindowFocusChanged(boolean focus) {
@@ -78,7 +81,7 @@ public final class TVActivity extends Activity {
         if (focus) root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
     }
     private void toast(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
-    private void draw() { screen.invalidate(); }
+    private void draw() { if (player==null) screen.postInvalidateOnAnimation(); }
     private void menu() {
         choice=0; drawer=true; options.clear();
         if (!server.base.isEmpty()) { options.add("Αρχική"); options.add("Αναζήτηση"); }
@@ -104,7 +107,7 @@ public final class TVActivity extends Activity {
                         storage.clear(); server=new Server("","","",storage.device); clearArt(); home();
                     }).show(); break;
             case "Πληροφορίες":
-                new AlertDialog.Builder(this).setTitle("Rivulet TV  0.1")
+                new AlertDialog.Builder(this).setTitle("Rivulet TV  0.1.1")
                     .setMessage("Δοκιμαστική έκδοση για Android TV\n\nRequired Notice: Copyright (C) 2025-2026 Bain Gurley\n\nPolyForm Noncommercial 1.0.0\nhttps://polyformproject.org/licenses/noncommercial/1.0.0")
                     .setPositiveButton("Κλείσιμο",null).show(); break;
             case "Έξοδος": finish(); break;
@@ -248,7 +251,7 @@ public final class TVActivity extends Activity {
         else page.column=Math.max(0,Math.min(page.rows.get(page.row).items.size()-1,page.column+x));
         draw(); return true;
     }
-private final Runnable pulse=new Runnable() {
+    private final Runnable pulse=new Runnable() {
         public void run() {
             if (player!=null) {
                 report(player.isPlaying()?"playing":"paused");
@@ -264,10 +267,18 @@ private final Runnable pulse=new Runnable() {
         reports.execute(()->owner.progress(item,id,pos,state));
     }
     private void startVideo(Item item,long offset,boolean fallback) {
+        // The catalog must not participate in compositing, even between two decoders.
+        if (screen.getParent()==root) root.removeView(screen);
         if (player!=null) releaseVideo();
         playing=item; retried=fallback;
         session=UUID.randomUUID().toString();
         video=new PlayerView(this);
+        video.setBackgroundColor(Color.BLACK);
+        video.setShutterBackgroundColor(Color.BLACK);
+        video.setKeepContentOnPlayerReset(false);
+        video.setUseArtwork(false);
+        video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        video.setControllerAutoShow(false);
         player=new ExoPlayer.Builder(this).build();
         ExoPlayer current=player;
         video.setPlayer(player);
@@ -301,7 +312,11 @@ private final Runnable pulse=new Runnable() {
     }
     private void stopVideo() {
         if (player==null) return;
-        report("stopped"); releaseVideo(); draw();
+        report("stopped");
+        releaseVideo();
+        if (screen.getParent()==null) root.addView(screen,new FrameLayout.LayoutParams(-1,-1));
+        screen.requestFocus();
+        draw();
     }
     @Override protected void onStop() { stopVideo(); super.onStop(); }
     @Override protected void onDestroy() {
@@ -309,7 +324,7 @@ private final Runnable pulse=new Runnable() {
         data.shutdownNow(); pictures.shutdownNow(); reports.shutdown();
         super.onDestroy();
     }
-    private void clearArt() { art.evictAll(); pending.clear(); missing.clear(); }
+    private void clearArt() { screen.resetBackdrop(); art.evictAll(); pending.clear(); missing.clear(); }
     private Bitmap image(String url,boolean hero) {
         if (url.isEmpty()) return null;
         String key=(hero?"H":"T")+url;
@@ -339,128 +354,268 @@ private final Runnable pulse=new Runnable() {
         return null;
     }
 
+
     private final class Screen extends View {
-        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-        final Bitmap logo=BitmapFactory.decodeResource(getResources(),R.drawable.tv_brand);
-        final Typeface regular=Typeface.create("sans-serif",Typeface.NORMAL);
-        final Typeface bold=Typeface.create("sans-serif-medium",Typeface.NORMAL);
-        Screen(){super(TVActivity.this);}
-        void rect(Canvas c,float x,float y,float w,float h,float radius,int color) {
-            p.setColor(color); c.drawRoundRect(x,y,x+w,y+h,radius,radius,p);
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        private final Bitmap logo=BitmapFactory.decodeResource(getResources(),R.drawable.tv_brand);
+        private final Typeface regular=Typeface.create("sans-serif",Typeface.NORMAL);
+        private final Typeface bold=Typeface.create("sans-serif-medium",Typeface.NORMAL);
+        private final Path mask=new Path();
+        private final RectF dest=new RectF();
+        private final LinearGradient shadeLeft=new LinearGradient(0,0,925,0,0xaa000000,0x00000000,Shader.TileMode.CLAMP);
+        private final LinearGradient shadeBottom=new LinearGradient(0,150,0,678,0x00000000,0xff000000,Shader.TileMode.CLAMP);
+        private final LinearGradient curtain=new LinearGradient(341,0,590,0,0xff000000,0x00000000,Shader.TileMode.CLAMP);
+
+        // These are positions, not queued transitions. Every new D-pad input uses the
+        // position actually on screen. Only a moving screen requests another frame.
+        private final Motion panel=new Motion(0), highlight=new Motion(0), shelf=new Motion(0),
+            baseline=new Motion(0), focus=new Motion(0), pillX=new Motion(52), pillW=new Motion(218),
+            entrance=new Motion(0), blend=new Motion(1), slideMark=new Motion(0), lift=new Motion(1);
+        private final Motion[] motions={panel,highlight,shelf,baseline,focus,pillX,pillW,entrance,blend,slideMark,lift};
+        private final android.util.SparseArray<Motion> offsets=new android.util.SparseArray<>();
+        private Page lastPage;
+        private int lastRow=-2, oldColumn=-1, lastColumn, lastDepth, lastSlide;
+        private Bitmap scene, previous;
+        private long frame;
+        private boolean animate, moving;
+        private int duration(int ms) { return animate ? ms : 0; }
+
+        Screen(){
+            super(TVActivity.this);
+            setBackgroundColor(Color.BLACK);
+            setFocusable(true);
         }
-        void label(Canvas c,String s,float x,float y,float size,float width,int color,boolean heavy) {
+        void resetBackdrop() { scene=null; previous=null; }
+        private void syncMotion() {
+            frame=SystemClock.uptimeMillis();
+            animate=Build.VERSION.SDK_INT<26 || android.animation.ValueAnimator.areAnimatorsEnabled();
+            boolean fresh=lastPage!=page;
+            boolean rowChange=fresh || lastRow!=page.row;
+            boolean top=page.row<0;
+            if (drawer && panel.value(frame)==0) highlight.snap(choice);
+            panel.move(drawer?1:0,frame,duration(drawer?235:185));
+            highlight.move(choice,frame,duration(145));
+            float y=top?(page.detail==null?478:568):263;
+            float target=Motion.shelfTop(page.row,page.detail!=null);
+            if (fresh) {
+                offsets.clear();
+                shelf.snap(target); baseline.snap(y); slideMark.snap(page.slide);
+                entrance.snap(stack.size()<lastDepth?-28:34);
+                entrance.move(0,frame,duration(215));
+            } else {
+                if (lastSlide!=page.slide) {
+                    entrance.snap(22); entrance.move(0,frame,duration(210));
+                }
+                shelf.move(target,frame,duration(250));
+                baseline.move(y,frame,duration(245));
+                slideMark.move(page.slide,frame,duration(205));
+            }
+            if (!top) {
+                int count=page.rows.get(page.row).items.size();
+                float end=Motion.firstColumn(page.column,count)*240f;
+                Motion offset=offsets.get(page.row);
+                if (offset==null) { offset=new Motion(end); offsets.put(page.row,offset); }
+                offset.move(end,frame,duration(215));
+                if (rowChange) {
+                    oldColumn=-1;
+                    focus.snap(page.column);
+                    lift.snap(0);
+                } else if (lastColumn!=page.column) {
+                    oldColumn=lastColumn;
+                    lift.snap(0);
+                }
+                lift.move(1,frame,duration(175));
+                focus.move(page.column,frame,duration(155));
+            }
+            float x=page.button==0?52:52+218+15+(page.button-1)*63;
+            float w=page.button==0?218:48;
+            if (rowChange) { pillX.snap(x); pillW.snap(w); }
+            else { pillX.move(x,frame,duration(155)); pillW.move(w,frame,duration(155)); }
+            lastDepth=stack.size(); lastPage=page; lastRow=page.row;
+            lastColumn=page.column; lastSlide=page.slide;
+            moving=false;
+        }
+        private void rect(Canvas c,float x,float y,float w,float h,float r,int color) {
+            p.setColor(color); c.drawRoundRect(x,y,x+w,y+h,r,r,p);
+        }
+        private void label(Canvas c,String s,float x,float y,float size,float width,int color,boolean heavy) {
             if (s==null || s.isEmpty()) return;
             p.setTypeface(heavy?bold:regular); p.setTextSize(size); p.setColor(color);
-            s=s.replace('\n',' ');
+            if (s.indexOf('\n')>=0) s=s.replace('\n',' ');
             if (p.measureText(s)>width) s=s.substring(0,p.breakText(s,true,width-size,null))+"…";
             c.drawText(s,x,y,p);
         }
-        void bitmap(Canvas c,Bitmap b,float x,float y,float w,float h,float radius,boolean fit) {
-            if (b==null) return;
-            float scale=fit?Math.min(w/b.getWidth(),h/b.getHeight()):Math.max(w/b.getWidth(),h/b.getHeight());
+        private void bitmap(Canvas c,Bitmap b,float x,float y,float w,float h,float radius,boolean fit,int alpha) {
+            if (b==null || alpha<=0) return;
+            float sx=w/b.getWidth(), sy=h/b.getHeight();
+            float scale=fit?Math.min(sx,sy):Math.max(sx,sy);
             float dw=b.getWidth()*scale,dh=b.getHeight()*scale;
-            Path clip=new Path();
-            clip.addRoundRect(x,y,x+w,y+h,radius,radius,Path.Direction.CW);
-            c.save(); c.clipPath(clip);
-            p.setColor(Color.WHITE);
-            c.drawBitmap(b,null,new RectF(x+(w-dw)/2,y+(h-dh)/2,x+(w+dw)/2,y+(h+dh)/2),p);
-            c.restore();
+            c.save();
+            if (radius>0) {
+                mask.rewind();
+                mask.addRoundRect(x,y,x+w,y+h,radius,radius,Path.Direction.CW);
+                c.clipPath(mask);
+            } else c.clipRect(x,y,x+w,y+h);
+            dest.set(x+(w-dw)/2,y+(h-dh)/2,x+(w+dw)/2,y+(h+dh)/2);
+            p.setColor(Color.WHITE); p.setAlpha(alpha);
+            c.drawBitmap(b,null,dest,p);
+            p.setAlpha(255); c.restore();
         }
-        void fade(Canvas c,float x,float y,float right,float bottom,int from,int to) {
-            p.setShader(new LinearGradient(x,y,right,bottom,from,to,Shader.TileMode.CLAMP));
-            p.setAlpha(255); c.drawRect(0,0,1280,720,p); p.setShader(null);
+        private void gradient(Canvas c,Shader shader) {
+            p.setColor(Color.WHITE); p.setShader(shader);
+            c.drawRect(0,0,1280,720,p); p.setShader(null);
         }
-        void controls(Canvas c,float y) {
-            float x=52;
+        private void backdrop(Canvas c,Item item) {
+            String path=item==null?"":item.art;
+            Bitmap next=path.isEmpty()?logo:image(path,true);
+            if (next==null && missing.contains("H"+path)) next=logo;
+            // Keep the last loaded image until its replacement is decoded. Never
+            // alternate between the logo and a poster during fast navigation.
+            if (next!=null && next!=scene) {
+                previous=scene;
+                scene=next;
+                blend.snap(previous==null?1:0);
+                blend.move(1,frame,duration(240));
+            }
+            if (!blend.active(frame)) previous=null;
+            if (previous!=null) paintScene(c,previous,255);
+            if (scene!=null) paintScene(c,scene,Math.round(blend.value(frame)*255));
+            gradient(c,shadeLeft); gradient(c,shadeBottom);
+        }
+        private void paintScene(Canvas c,Bitmap b,int alpha) {
+            if (b==logo) {
+                rect(c,0,0,1280,720,0,Color.argb(alpha,2,4,16));
+                bitmap(c,logo,550,20,730,480,0,true,alpha);
+            } else bitmap(c,b,0,0,1280,720,0,false,alpha);
+        }
+        private void controls(Canvas c,float y) {
             List<String> buttons=page.buttons();
+            float left=pillX.value(frame),width=pillW.value(frame);
+            float x=52;
             for (int i=0;i<buttons.size();i++) {
-                boolean focus=page.button==i && !drawer;
                 float w=i==0?218:48;
-                rect(c,x,y,w,48,24,focus?Color.WHITE:0x55ffffff);
-                label(c,i==0?"▶   "+buttons.get(i):buttons.get(i),x+(i==0?22:14),y+31,i==0?20:25,w-18,focus?Color.BLACK:Color.WHITE,true);
+                rect(c,x,y,w,48,24,0xff303238);
+                x+=w+15;
+            }
+            if (!drawer) rect(c,left,y,width,48,24,Color.WHITE);
+            x=52;
+            for (int i=0;i<buttons.size();i++) {
+                float w=i==0?218:48;
+                String name=i==0?"▶   "+buttons.get(i):buttons.get(i);
+                float textX=x+(i==0?22:14);
+                label(c,name,textX,y+31,i==0?20:25,w-18,Color.WHITE,true);
+                if (!drawer && x+w>=left && x<left+width) {
+                    c.save(); mask.rewind(); mask.addRoundRect(left,y,left+width,y+48,24,24,Path.Direction.CW);
+                    c.clipPath(mask);
+                    label(c,name,textX,y+31,i==0?20:25,w-18,Color.BLACK,true);
+                    c.restore();
+                }
                 x+=w+15;
             }
             if (page.slides()>1) {
-                x=640-page.slides()*7-6;
-                for (int i=0;i<page.slides();i++) {
-                    boolean active=i==page.slide;
-                    rect(c,x,568,active?19:6,6,3,active?Color.WHITE:0x66ffffff);
-                    x+=active?27:14;
-                }
+                x=640-page.slides()*10;
+                for (int i=0;i<page.slides();i++) rect(c,x+20*i,568,6,6,3,0xff67696e);
+                rect(c,x+20*slideMark.value(frame)-5,568,16,6,3,Color.WHITE);
             }
         }
-        void rows(Canvas c,float y) {
-            for (int i=Math.max(0,page.row);i<page.rows.size() && y<720;i++,y+=213) {
+        private void rows(Canvas c) {
+            float y=shelf.value(frame);
+            float header=baseline.value(frame)+2;
+            c.save(); c.clipRect(0,header,1280,720);
+            int first=Math.max(0,(int)Math.floor((header-y)/213f));
+            y+=213*first;
+            for (int i=first;i<page.rows.size() && y<750;i++,y+=213) {
                 Row row=page.rows.get(i);
-                label(c,row.name,53,y,22,1160,0xddffffff,true);
-                int start=i==page.row?Math.max(0,page.column-3):0;
-                for (int k=start;k<Math.min(start+6,row.items.size());k++) {
+                label(c,row.name,53,y,22,1160,0xffdedee2,true);
+                Motion offset=offsets.get(i);
+                float scroll=offset==null?0:offset.value(frame);
+                if (offset!=null && offset.active(frame)) moving=true;
+                int start=Math.max(0,(int)(scroll/240)-1);
+                boolean selected=i==page.row && !drawer;
+                float top=y+18;
+                if (selected) {
+                    float ringX=53+focus.value(frame)*240-scroll;
+                    rect(c,ringX-9,top-9,234,140,17,Color.WHITE);
+                    rect(c,ringX-5,top-5,226,132,13,Color.BLACK);
+                }
+                for (int k=start;k<row.items.size();k++) {
+                    float x=53+k*240-scroll;
+                    if (x>1290) break;
+                    if (x+226<0) continue;
                     Item it=row.items.get(k);
-                    boolean focus=page.row==i && k==page.column && !drawer;
-                    float x=53+(k-start)*240, top=y+18,d=focus?5:0;
-                    if (focus) rect(c,x-9,top-9,234,140,17,Color.WHITE);
+                    boolean focused=selected && k==page.column;
+                    float strength=focused?lift.value(frame):(selected && k==oldColumn?1-lift.value(frame):0);
+                    float d=5*strength;
                     rect(c,x-d,top-d,216+2*d,122+2*d,13,0xff142e3b);
                     Bitmap card=image(it.live()||it.art.isEmpty()?it.thumb:it.art,false);
-                    if (card!=null) bitmap(c,card,x-d,top-d,216+2*d,122+2*d,13,it.live()||card.getWidth()<card.getHeight());
+                    if (card!=null) bitmap(c,card,x-d,top-d,216+2*d,122+2*d,13,it.live()||card.getWidth()<card.getHeight(),255);
                     else label(c,it.title,x+13,top+67,19,190,Color.WHITE,true);
                     if (it.duration>0 && it.offset>0) {
-                        rect(c,x+10,top+108,196,5,2,0x99000000);
+                        rect(c,x+10,top+108,196,5,2,Color.BLACK);
                         rect(c,x+10,top+108,196*Math.min(1,it.offset/(float)it.duration),5,2,Color.WHITE);
                     }
-                    label(c,it.title,x,top+154,16,218,focus?Color.WHITE:0xbbffffff,focus);
+                    label(c,it.title,x,top+154,16,218,focused?Color.WHITE:0xffbcbec3,focused);
                 }
             }
+            c.restore();
         }
-        void sidebar(Canvas c) {
-            rect(c,0,0,1280,720,0,0x66000000);
-            fade(c,100,0,645,0,0xff05080e,0x0005080e);
-            rect(c,22,20,350,680,27,0xeb090e14);
-            bitmap(c,logo,47,45,63,49,0,true);
-            label(c,"Rivulet",123,81,31,230,Color.WHITE,true);
+        private void sidebar(Canvas c,float progress) {
+            // Dim the poster only. The drawer itself is always opaque.
+            rect(c,0,0,1280,720,0,Color.argb(Math.round(108*progress),0,0,0));
+            c.save(); c.translate(-385*(1-progress),0);
+            gradient(c,curtain);
+            rect(c,0,0,372,720,0,Color.BLACK);
+            bitmap(c,logo,42,42,75,54,10,true,255);
+            label(c,"Rivulet",125,81,31,230,Color.WHITE,true);
+            float markerY=122+highlight.value(frame)*58;
+            rect(c,36,markerY,321,50,25,Color.WHITE);
             for (int i=0;i<options.size();i++) {
                 float y=122+i*58;
-                if (choice==i) rect(c,36,y,321,50,25,Color.WHITE);
-                label(c,options.get(i),58,y+33,21,286,choice==i?Color.BLACK:0xeeffffff,true);
+                label(c,options.get(i),58,y+33,21,286,0xffededf0,true);
+                if (y+50>markerY && y<markerY+50) {
+                    c.save(); c.clipRect(36,markerY,357,markerY+50);
+                    label(c,options.get(i),58,y+33,21,286,Color.BLACK,true);
+                    c.restore();
+                }
             }
-            label(c,"↑ ↓   Επιλογή      OK   Άνοιγμα      ↩   Πίσω",47,670,15,300,0xbfffffff,false);
+            label(c,"↑ ↓   Επιλογή      OK   Άνοιγμα      ↩   Πίσω",47,670,15,300,0xffc7c7cb,false);
+            c.restore();
         }
         @Override protected void onDraw(Canvas c) {
-            super.onDraw(c);
-            c.drawColor(0xff06141f);
+            c.drawColor(Color.BLACK);
+            if (player!=null) return;
+            syncMotion();
             float scale=Math.min(getWidth()/1280f,getHeight()/720f);
             c.save(); c.translate((getWidth()-1280*scale)/2,(getHeight()-720*scale)/2); c.scale(scale,scale);
-            Item item=page.selected();
-            Bitmap backdrop=item==null?null:image(item.art,true);
-            if (backdrop!=null) bitmap(c,backdrop,0,0,1280,720,0,false);
-            else {
-                fade(c,210,720,1100,0,0xff070d17,0xff135667);
-                bitmap(c,logo,667,93,460,340,0,true);
+            c.clipRect(0,0,1280,720);
+            if (!loading.isEmpty()) {
+                label(c,loading,147,360,47,1020,Color.WHITE,true);
+                label(c,"Πίσω για ακύρωση",150,423,21,800,0xffcccccc,false);
+                c.restore(); return;
             }
-            fade(c,0,0,930,0,0x99000000,0x00000000);
-            fade(c,0,182,0,720,0x00000000,0xff000000);
+            Item item=page.selected();
+            backdrop(c,item);
             if (page.detail==null && item!=null) {
-                rect(c,35,34,214,44,22,0x77000000);
+                rect(c,35,34,214,44,22,Color.BLACK);
                 label(c,"‹   ⌂   "+page.title,49,64,21,188,Color.WHITE,true);
             }
             if (item!=null) {
-                boolean top=page.row<0;
-                float y=top?(page.detail==null?478:568):263;
+                c.save(); c.translate(entrance.value(frame),0);
+                float y=baseline.value(frame);
                 label(c,item.title,52,y-130,44,965,Color.WHITE,true);
-                label(c,item.live()?"●  Ζωντανά     "+item.info:item.info,54,y-81,19,890,0xebffffff,true);
-                label(c,item.summary,54,y-38,19,850,0xe6ffffff,false);
-                if (top) controls(c,y);
-                rows(c,top?(page.detail==null?634:661):y+38);
+                label(c,item.live()?"●  Ζωντανά     "+item.info:item.info,54,y-81,19,890,0xffefefef,true);
+                label(c,item.summary,54,y-38,19,850,0xffe6e6e6,false);
+                if (page.row<0) controls(c,y);
+                rows(c); c.restore();
             } else if (drawer) {
                 label(c,"Rivulet TV",757,482,51,418,Color.WHITE,true);
-                label(c,"Plex    ·    Ζωντανή TV",777,530,21,400,0xbfffffff,false);
+                label(c,"Plex    ·    Ζωντανή TV",777,530,21,400,0xffcdcdcd,false);
             } else label(c,page.message,52,478,26,1130,Color.WHITE,true);
-            if (drawer) sidebar(c);
-            if (!loading.isEmpty()) {
-                rect(c,0,0,1280,720,0,0xbb05090c);
-                label(c,loading,147,360,47,1020,Color.WHITE,true);
-                label(c,"Πίσω για ακύρωση",150,423,21,800,0xcfffffff,false);
-            }
+            float shown=panel.value(frame);
+            if (shown>0) sidebar(c,shown);
             c.restore();
+            for (Motion m:motions) if (m.active(frame)) { moving=true; break; }
+            if (moving) postInvalidateOnAnimation();
         }
     }
 }

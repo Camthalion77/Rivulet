@@ -2,7 +2,7 @@ name: Rivulet Android TV
 on:
   push:
     branches: [compatibility/android-tv]
-    paths: ['RivuletAndroid/**', '.github/workflows/android-tv.yml']
+    paths: ['RivuletAndroid/src/**', 'RivuletAndroid/*.gradle', 'RivuletAndroid/gradle.properties', '.github/workflows/android-tv.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,13 +26,22 @@ jobs:
           gradle-version: '8.11.1'
       - name: Run catalog tests and package the TV app
         working-directory: RivuletAndroid
-        run: gradle --no-daemon testPreviewUnitTest assemblePreview
+        run: |
+          gradle testPreviewUnitTest assemblePreview
+          cp build/outputs/apk/preview/*-preview.apk ../Rivulet-Android-TV.apk
       - name: Verify the installation package and TV entry point
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME/build-tools/35.0.0"
-          cp RivuletAndroid/build/outputs/apk/preview/*-preview.apk Rivulet-Android-TV.apk
-          "$sdk/apksigner" verify --verbose Rivulet-Android-TV.apk
+          # A new ephemeral preview key cannot update the original preview. In
+          # that case, keep both installable without deleting the user's data.
+          old="bf55a548afac4cb2ed2ac6839f12b35819483e78f87fbf8dcc7f76ddb83b3760"
+          fingerprint=$("$sdk/apksigner" verify --print-certs Rivulet-Android-TV.apk | awk '/certificate SHA-256 digest:/ {print $NF}')
+          if [[ "$fingerprint" != "$old" ]]; then
+            (cd RivuletAndroid && gradle -PparallelInstall testPreviewUnitTest assemblePreview)
+            cp RivuletAndroid/build/outputs/apk/preview/*-preview.apk Rivulet-Android-TV.apk
+          fi
+          "$sdk/apksigner" verify --verbose --print-certs Rivulet-Android-TV.apk
           "$sdk/aapt" dump badging Rivulet-Android-TV.apk | tee package-info.txt
           "$sdk/aapt" dump xmltree Rivulet-Android-TV.apk AndroidManifest.xml > manifest.txt
           grep -q android.intent.category.LEANBACK_LAUNCHER manifest.txt
