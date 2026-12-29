@@ -24,14 +24,20 @@ def take(name):
     return Image.open(io.BytesIO(data)).convert('RGB')
 
 def play(name, horizontal):
+    preview=take(name+'-before')
     remote('DPAD_CENTER')
-    for _ in range(16):
+    for attempt in range(16):
         time.sleep(1)
         capture=take(name)
         w,h=capture.size
         red,green,blue=capture.getpixel((w//2,h//2))
         if (horizontal and red>185 and green<50) or (not horizontal and green>180 and red<50):
             break
+        # A touch on the dialog can leave the window in touch mode. Only
+        # retry OK if the whole screen is still the exact catalog frame.
+        if attempt==2 and capture.tobytes()==preview.tobytes():
+            print('Returning from touch input to the remote',flush=True)
+            remote('ENTER')
     else:
         raise AssertionError('Expected test video did not start: '+name)
     time.sleep(2)
@@ -57,7 +63,8 @@ with TemporaryDirectory() as temp:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     adb('shell','am','start','-W','-n',sys.argv[1]+'/org.rivulet.tv.TVActivity')
     time.sleep(3)
-    take('menu')
+    drawer=take('menu')
+    assert drawer.getpixel((20,350))==(0,0,0)
     remote('DPAD_DOWN')
     remote('DPAD_DOWN')
     remote('DPAD_CENTER')
@@ -88,6 +95,8 @@ with TemporaryDirectory() as temp:
     assert confirm is not None, ElementTree.tostring(form,encoding="unicode")
     tap(confirm)
     time.sleep(4)
+    # UP keeps the initial hero selected and returns focus to the D-pad.
+    remote('DPAD_UP')
     take('catalog')
     play('wide',True)
     remote('DPAD_DOWN')
