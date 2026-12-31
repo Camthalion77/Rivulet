@@ -132,16 +132,42 @@ with TemporaryDirectory() as temp:
     remote('DPAD_DOWN')
     remote('DPAD_CENTER')
     time.sleep(1)
-    fields=controls().findall(".//node[@class='android.widget.EditText']")
-    assert len(fields)==2, 'Expected Plex address and token fields'
-    for field,value in zip(fields,['http://127.0.0.1:8765','fixturekey']):
-        tap(field)
-        adb('shell','input','text',value)
-        if 'mInputShown=true' in adb('shell','dumpsys','input_method').decode(errors='replace'):
-            remote('BACK')
-    form=controls()
-    tap(form.find(".//node[@resource-id='android:id/button1']"))
-    assert sections.wait(12), 'Missing authorized library request'
+    def fields():
+        result=controls().findall(".//node[@class='android.widget.EditText']")
+        assert len(result)==2, 'Expected Plex address and token fields'
+        return result
+    address='http://127.0.0.1:8765/'
+    first=fields()[0]
+    if first.get('focused')!='true': tap(first)
+    adb('shell','input','text',address)
+    time.sleep(.6)
+    remote('TAB')
+    first,second=fields()
+    if second.get('focused')!='true': tap(second)
+    assert fields()[1].get('focused')=='true', 'No token field focus'
+    adb('shell','input','text','fixturekey')
+    time.sleep(.6)
+    if 'mInputShown=true' in adb('shell','dumpsys','input_method').decode(errors='replace'):
+        remote('BACK')
+    take('plex-form')
+    first,second=fields()
+    if first.get('text')!=address:
+        # Some TV keyboards autocomplete or consume the initial navigation key.
+        tap(first)
+        remote('MOVE_END')
+        adb('shell','input','keyevent',*(['KEYCODE_DEL']*60))
+        adb('shell','input','text',address)
+        time.sleep(.6)
+        take('plex-form-reentry')
+        first=fields()[0]
+    assert first.get('text')==address, 'The fixture URL was not entered'
+    confirm=controls().find(".//node[@resource-id='android:id/button1']")
+    tap(confirm)
+    if not sections.wait(2):
+        take('plex-after-confirm')
+        if controls().find(".//node[@resource-id='android:id/button1']") is not None:
+            tap(controls().find(".//node[@resource-id='android:id/button1']"))
+    assert sections.wait(10), 'Missing authorized library request'
     time.sleep(3)
     before=take('plex-library')
     print('Plex fixture returned authorized library sections')
