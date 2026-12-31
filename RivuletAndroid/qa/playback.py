@@ -1,4 +1,4 @@
-"""Black-box test for a fresh emulator. Uses two generated solid-color local clips."""
+"""Test the signed APK with local media and a simulated Plex library on a fresh TV."""
 import io
 import re
 import sys
@@ -58,8 +58,27 @@ with TemporaryDirectory() as temp:
                 '-t','50','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-movflags','+faststart',
                 str(Path(temp,name+'.mp4'))],check=True)
     Path(temp,'list.m3u').write_text('#EXTM3U\n#EXTINF:-1,Wide\nwide.mp4\n#EXTINF:-1,Classic\nclassic.mp4\n')
+    sections=threading.Event()
+    class Fixture(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            route=self.path.split('?')[0]
+            if route.startswith(('/library/','/hubs/')):
+                if self.headers.get('X-Plex-Token')!='fixturekey':
+                    self.send_error(401)
+                    return
+                body=b'{"MediaContainer":{}}'
+                if route=='/library/sections':
+                    body=b'{"MediaContainer":{"Directory":[{"title":"Test Movies","type":"movie","key":"1"}]}}'
+                    sections.set()
+                self.send_response(200)
+                self.send_header('Content-Type','application/json')
+                self.send_header('Content-Length',str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
     server=ThreadingHTTPServer(('127.0.0.1',8765),
-                  lambda *a,**kw: SimpleHTTPRequestHandler(*a,directory=temp,**kw))
+                  lambda *a,**kw: Fixture(*a,directory=temp,**kw))
     threading.Thread(target=server.serve_forever,daemon=True).start()
     adb('shell','am','start','-W','-n',sys.argv[1]+'/org.rivulet.tv.TVActivity')
     time.sleep(3)
@@ -104,5 +123,34 @@ with TemporaryDirectory() as temp:
     take('focus')
     play('classic',False)
     take('back')
-    server.shutdown()
     print('Playback checks passed')
+
+    # With one live playlist the menu starts at Live TV, then Plex PIN,
+    # then the address form. No real account or Plex service is involved.
+    remote('BACK')
+    remote('DPAD_DOWN')
+    remote('DPAD_DOWN')
+    remote('DPAD_CENTER')
+    time.sleep(1)
+    fields=controls().findall(".//node[@class='android.widget.EditText']")
+    assert len(fields)==2, 'Expected Plex address and token fields'
+    for field,value in zip(fields,['http://127.0.0.1:8765','fixturekey']):
+        tap(field)
+        adb('shell','input','text',value)
+        if 'mInputShown=true' in adb('shell','dumpsys','input_method').decode(errors='replace'):
+            remote('BACK')
+    form=controls()
+    tap(form.find(".//node[@resource-id='android:id/button1']"))
+    assert sections.wait(12), 'Missing authorized library request'
+    time.sleep(3)
+    before=take('plex-library')
+    print('Plex fixture returned authorized library sections')
+    adb('shell','am','force-stop',sys.argv[1])
+    sections.clear()
+    adb('shell','am','start','-W','-n',sys.argv[1]+'/org.rivulet.tv.TVActivity')
+    assert sections.wait(12), 'Stored Plex access did not survive relaunch'
+    time.sleep(3)
+    after=take('plex-relaunch')
+    assert before.size==after.size
+    print('Plex login and relaunch checks passed')
+    server.shutdown()
