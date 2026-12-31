@@ -6,35 +6,62 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.InetAddress;
+import java.net.URI;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import okhttp3.*;
 import static org.rivulet.tv.Catalog.*;
 
 final class Server {
-    final String base, token, tv, device;
+    private static final OkHttpClient DEFAULT=new OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(10,TimeUnit.SECONDS).readTimeout(18,TimeUnit.SECONDS).build();
+    final String base, token, tv, device, lan;
+    final OkHttpClient http, network;
     Server(String base,String token,String tv,String device) {
-        this.base=base; this.token=token; this.tv=tv; this.device=device;
+        this(base,token,tv,device,"");
     }
-    byte[] request(String url, String credential, boolean post) throws IOException {
-        if (!web(url)) throw new IOException("Έλεγξε τη διεύθυνση.");
-        HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-        c.setInstanceFollowRedirects(false);
-        c.setConnectTimeout(10000); c.setReadTimeout(18000);
-        c.setUseCaches(false);
-        if (credential!=null) {
-            c.setRequestProperty("Accept","application/json");
-            c.setRequestProperty("X-Plex-Product","Rivulet TV");
-            c.setRequestProperty("X-Plex-Platform","Android");
-            c.setRequestProperty("X-Plex-Client-Identifier",device);
-            c.setRequestProperty("X-Plex-Device-Name","Android TV");
-            if (!credential.isEmpty()) c.setRequestProperty("X-Plex-Token",credential);
+    Server(String base,String token,String tv,String device,String lan) {
+        this(base,token,tv,device,lan,DEFAULT);
+    }
+    Server(String base,String token,String tv,String device,String lan,OkHttpClient network) {
+        this.base=base; this.token=token; this.tv=tv; this.device=device;
+        this.network=network;
+        this.lan=PlexDiscovery.localBinding(base,lan);
+        if (this.lan.isEmpty()) http=network;
+        else {
+            // Connect to the LAN address from the same signed-in Plex resource.
+            // Keep the original URL, SNI, certificate checks and hostname verifier.
+            String host=URI.create(base).getHost();
+            http=network.newBuilder().dns(name->host.equalsIgnoreCase(name)
+                ? Collections.singletonList(InetAddress.getByName(this.lan))
+                : Dns.SYSTEM.lookup(name)).build();
         }
-        if (post) c.setRequestMethod("POST");
-        try {
-            int status=c.getResponseCode();
-            if (status<200 || status>=300) throw new IOException("HTTP "+status);
-            try (InputStream input=c.getInputStream(); ByteArrayOutputStream body=new ByteArrayOutputStream()) {
+    }
+    static final class Status extends IOException {
+        final int code;
+        Status(int code) { super("HTTP "+code); this.code=code; }
+    }
+    byte[] request(String url,String credential,boolean post) throws IOException {
+        return request(url,credential,post,http);
+    }
+    private byte[] request(String url,String credential,boolean post,OkHttpClient transport) throws IOException {
+        if (!web(url)) throw new IOException("Έλεγξε τη διεύθυνση.");
+        Request.Builder request=new Request.Builder().url(url);
+        if (credential!=null) {
+            request.header("Accept","application/json")
+                .header("X-Plex-Product","Rivulet TV")
+                .header("X-Plex-Platform","Android")
+                .header("X-Plex-Client-Identifier",device)
+                .header("X-Plex-Device-Name","Android TV");
+            if (!credential.isEmpty()) request.header("X-Plex-Token",credential);
+        }
+        if (post) request.post(RequestBody.create(new byte[0],null));
+        try (Response response=transport.newCall(request.build()).execute()) {
+            if (!response.isSuccessful()) throw new Status(response.code());
+            if (response.body()==null) throw new IOException("Empty response");
+            try (InputStream input=response.body().byteStream(); ByteArrayOutputStream body=new ByteArrayOutputStream()) {
                 byte[] buffer=new byte[16384];
                 for (int n;(n=input.read(buffer))!=-1;) {
                     if (body.size()+n>16*1024*1024) throw new IOException("Η απόκριση είναι πολύ μεγάλη.");
@@ -42,7 +69,13 @@ final class Server {
                 }
                 return body.toByteArray();
             }
-        } finally { c.disconnect(); }
+        }
+    }
+    String identity() throws Exception {
+        OkHttpClient probe=http.newBuilder().callTimeout(4,TimeUnit.SECONDS)
+            .connectTimeout(2500,TimeUnit.MILLISECONDS).retryOnConnectionFailure(false).build();
+        byte[] raw=request(base+"/identity","",false,probe);
+        return new JSONObject(new String(raw,"UTF-8")).getJSONObject("MediaContainer").getString("machineIdentifier");
     }
     String read(String url,String credential,boolean post) throws IOException {
         return new String(request(url,credential,post),"UTF-8");
@@ -51,22 +84,8 @@ final class Server {
         return new JSONObject(read("https://plex.tv/api/v2/pins"+(id.isEmpty() ? "" : "/"+encode(id)),"",id.isEmpty()));
     }
     List<Item> servers(String account) throws Exception {
-        JSONArray list=new JSONArray(read("https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=0",account,false));
-        List<Item> out=new ArrayList<>();
-        for (int i=0;i<list.length();i++) {
-            JSONObject s=list.getJSONObject(i);
-            if (!Arrays.asList(s.optString("provides").split(",")).contains("server") || text(s,"accessToken").isEmpty()) continue;
-            JSONArray endpoints=s.optJSONArray("connections");
-            for (int j=0; endpoints!=null && j<endpoints.length();j++) {
-                JSONObject ep=endpoints.getJSONObject(j);
-                String uri=text(ep,"uri");
-                if (!web(uri) || !uri.startsWith("https://") || ep.optBoolean("relay")) continue;
-                Item item=new Item(s.optString("name")+(ep.optBoolean("local") ? " · Τοπικό" : " · Απομακρυσμένο"),"server");
-                item.path=uri.replaceAll("/+$",""); item.id=text(s,"accessToken");
-                item.info=new URL(uri).getHost(); out.add(item);
-            }
-        }
-        return out;
+        String list=read("https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1",account,false);
+        return PlexDiscovery.parse(new JSONArray(list));
     }
     JSONObject get(String path) throws Exception {
         if (part(path).isEmpty()) throw new IOException();

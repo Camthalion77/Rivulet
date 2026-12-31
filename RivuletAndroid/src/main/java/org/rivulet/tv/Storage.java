@@ -38,10 +38,10 @@ final class Storage {
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(preferences.getString("iv",""),Base64.NO_WRAP)));
         JSONObject config=new JSONObject(new String(cipher.doFinal(Base64.decode(data,Base64.NO_WRAP)),"UTF-8"));
-        return new Server(config.getString("base"),config.getString("token"),config.getString("tv"),device);
+        return new Server(config.getString("base"),config.getString("token"),config.getString("tv"),device,config.optString("lan",""));
     }
     void save(Server server) throws Exception {
-        JSONObject config=new JSONObject().put("base",server.base).put("token",server.token).put("tv",server.tv);
+        JSONObject config=new JSONObject().put("base",server.base).put("token",server.token).put("tv",server.tv).put("lan",server.lan);
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key());
         String data=Base64.encodeToString(cipher.doFinal(config.toString().getBytes("UTF-8")),Base64.NO_WRAP);

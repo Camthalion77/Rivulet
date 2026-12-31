@@ -10,6 +10,8 @@ import android.view.*;
 import android.widget.*;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import org.json.JSONObject;
@@ -34,7 +36,8 @@ public final class TVActivity extends Activity {
     private Page page=new Page();
     private List<String> options=new ArrayList<>();
     private boolean drawer;
-    private int choice, generation;
+    private int choice;
+    private volatile int generation;
     private String loading="";
     private ExoPlayer player;
     private PlayerView video;
@@ -59,6 +62,7 @@ public final class TVActivity extends Activity {
                 if (detail==null) buttons.add("ⓘ");
                 else if (item.offset>0) buttons.add("↺");
             }
+            if (item.resource!=null && !item.resource.requiresTls) buttons.add("IP");
             if (slides()>1) buttons.add("›");
             return buttons;
         }
@@ -107,7 +111,7 @@ public final class TVActivity extends Activity {
                         storage.clear(); server=new Server("","","",storage.device); clearArt(); home();
                     }).show(); break;
             case "Πληροφορίες":
-                new AlertDialog.Builder(this).setTitle("Rivulet TV  0.1.1")
+                new AlertDialog.Builder(this).setTitle("Rivulet TV  0.1.2")
                     .setMessage("Δοκιμαστική έκδοση για Android TV\n\nRequired Notice: Copyright (C) 2025-2026 Bain Gurley\n\nPolyForm Noncommercial 1.0.0\nhttps://polyformproject.org/licenses/noncommercial/1.0.0")
                     .setPositiveButton("Κλείσιμο",null).show(); break;
             case "Έξοδος": finish(); break;
@@ -136,7 +140,7 @@ public final class TVActivity extends Activity {
                     load(value,()->server.browse(query),false);
                 } else if (!web(value) || (mode==1 && value.contains("?"))) toast("Έλεγξε τη διεύθυνση HTTP ή HTTPS.");
                 else if (mode==1) connect(new Server(value.replaceAll("/+$",""),token.getText().toString().trim(),server.tv,storage.device),false);
-                else connect(new Server(server.base,server.token,value,storage.device),true);
+                else connect(new Server(server.base,server.token,value,storage.device,server.lan),true);
             }).show();
     }
     private void pin(int serial,String id,long deadline) {
@@ -145,13 +149,15 @@ public final class TVActivity extends Activity {
             try {
                 JSONObject result=client.pin(id);
                 String token=text(result,"authToken");
-                String code=result.getString("code"), key=result.getString("id");
                 if (!token.isEmpty()) {
-                    List<Item> servers=client.servers(token);
-                    if (servers.isEmpty()) throw new IllegalStateException();
+                    List<Item> servers;
+                    try { servers=client.servers(token); }
+                    catch (Exception e) { fail(serial,"Το PIN εγκρίθηκε αλλά δεν φορτώθηκε η λίστα διακομιστών."); return; }
+                    if (servers.isEmpty()) { fail(serial,"Το PIN εγκρίθηκε. Ο λογαριασμός δεν έδωσε διαθέσιμο Plex Media Server."); return; }
                     ui.post(()->{ if (generation==serial) show("Διάλεξε Plex",Collections.singletonList(new Row("Διακομιστές",servers)),false); });
                     return;
                 }
+                String code=result.getString("code"), key=result.getString("id");
                 if (SystemClock.uptimeMillis()>deadline) throw new IllegalStateException();
                 ui.post(()->{
                     if (serial!=generation) return;
@@ -175,14 +181,56 @@ public final class TVActivity extends Activity {
             try {
                 List<Row> rows=live ? next.channels() : next.home();
                 if (live && rows.isEmpty()) throw new IllegalArgumentException();
-                ui.post(()->{
-                    if (serial!=generation) return;
-                    server=next; clearArt();
-                    try { storage.save(next); } catch (Exception e) { toast("Η σύνδεση ισχύει μόνο μέχρι την έξοδο."); }
-                    show(live?"Ζωντανή TV":"Αρχική",rows,true);
-                });
+                connected(serial,next,rows,live);
             } catch (Exception e) { fail(serial,"Έλεγξε τη διεύθυνση και τα στοιχεία σύνδεσης."); }
         });
+    }
+    private void connected(int serial,Server next,List<Row> rows,boolean live) {
+        ui.post(()->{
+            if (serial!=generation) return;
+            server=next; clearArt();
+            try { storage.save(next); } catch (Exception e) { toast("Η σύνδεση ισχύει μόνο μέχρι την έξοδο."); }
+            show(live?"Ζωντανή TV":"Αρχική",rows,true);
+        });
+    }
+    private void openPlex(PlexDiscovery resource,String approvedLan) {
+        int serial=++generation;
+        Server current=server;
+        loading="Σύνδεση με "+resource.name+"…"; draw();
+        data.execute(()->{
+            try {
+                PlexDiscovery.Opened result=resource.open(current,approvedLan,()->serial==generation);
+                connected(serial,result.server,result.rows,false);
+            } catch (CancellationException ignored) {
+                // Back was pressed or the user started another connection.
+            } catch (Exception error) {
+                ui.post(()->{
+                    if (generation!=serial) return;
+                    loading=""; draw();
+                    String reason=error instanceof PlexDiscovery.Problem ? error.getMessage() : "Η σύνδεση δεν ολοκληρώθηκε.";
+                    AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(resource.name)
+                        .setMessage(reason+(resource.requiresTls?" Ο διακομιστής απαιτεί HTTPS.":""))
+                        .setNegativeButton("Πίσω",null)
+                        .setPositiveButton("Ξανά", (d,i)->openPlex(resource,null));
+                    if (!resource.requiresTls)
+                        dialog.setNeutralButton("Τοπική IP",(d,i)->localPlex(resource,approvedLan));
+                    dialog.show();
+                });
+            }
+        });
+    }
+    private void localPlex(PlexDiscovery resource,String previous) {
+        if (resource.requiresTls) return;
+        EditText field=new EditText(this);
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        field.setHint("192.168.x.x:32400");
+        field.setText(previous==null?resource.suggested():previous);
+        field.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this).setTitle("Τοπική IP · "+resource.name)
+            .setMessage("Έλεγξε τη διεύθυνση του Plex. Το HTTP μεταδίδει το token χωρίς κρυπτογράφηση. Συνδέσου μόνο στο έμπιστο τοπικό σου δίκτυο.")
+            .setView(field).setNegativeButton("Άκυρο",null)
+            .setPositiveButton("Σύνδεση HTTP",(d,i)->openPlex(resource,field.getText().toString())).show();
     }
     private void home() {
         if (server.base.isEmpty() && server.tv.isEmpty()) { page=new Page(); stack.clear(); menu(); }
@@ -211,7 +259,10 @@ public final class TVActivity extends Activity {
         String label=page.row>=0 ? "" : page.buttons().get(page.button);
         if (label.equals("›")) {
             page.slide=(page.slide+1)%page.slides(); page.button=page.buttons().size()-1;
-        } else if (item.kind.equals("server")) connect(new Server(item.path,item.id,server.tv,storage.device),false);
+        } else if (item.resource!=null) {
+            if (label.equals("IP")) localPlex(item.resource,null);
+            else openPlex(item.resource,null);
+        }
         else if (item.folder()) load(item.title,()->server.browse(item),false);
         else if (!item.live() && (label.equals("ⓘ") || page.row>=0)) {
             List<Item> related=new ArrayList<>(page.rows.get(Math.max(0,page.row)).items);
@@ -279,7 +330,12 @@ public final class TVActivity extends Activity {
         video.setUseArtwork(false);
         video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
         video.setControllerAutoShow(false);
-        player=new ExoPlayer.Builder(this).build();
+        ExoPlayer.Builder builder=new ExoPlayer.Builder(this);
+        if (!item.live() && !server.lan.isEmpty()) {
+            OkHttpDataSource.Factory source=new OkHttpDataSource.Factory(server.http);
+            builder.setMediaSourceFactory(new DefaultMediaSourceFactory(source));
+        }
+        player=builder.build();
         ExoPlayer current=player;
         video.setPlayer(player);
         video.setKeepScreenOn(true);

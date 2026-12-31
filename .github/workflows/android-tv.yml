@@ -33,18 +33,12 @@ jobs:
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME/build-tools/35.0.0"
-          # A new ephemeral preview key cannot update the original preview. In
-          # that case, keep both installable without deleting the user's data.
-          old="bf55a548afac4cb2ed2ac6839f12b35819483e78f87fbf8dcc7f76ddb83b3760"
-          fingerprint=$("$sdk/apksigner" verify --print-certs Rivulet-Android-TV.apk | awk '/certificate SHA-256 digest:/ {print $NF}')
-          if [[ "$fingerprint" != "$old" ]]; then
-            (cd RivuletAndroid && gradle -PparallelInstall testPreviewUnitTest assemblePreview)
-            cp RivuletAndroid/build/outputs/apk/preview/*-preview.apk Rivulet-Android-TV.apk
-          fi
           "$sdk/apksigner" verify --verbose --print-certs Rivulet-Android-TV.apk
           "$sdk/aapt" dump badging Rivulet-Android-TV.apk | tee package-info.txt
           "$sdk/aapt" dump xmltree Rivulet-Android-TV.apk AndroidManifest.xml > manifest.txt
           grep -q android.intent.category.LEANBACK_LAUNCHER manifest.txt
+          grep -F "package: name='org.rivulet.tv.preview.v012' versionCode='3' versionName='0.1.2'" package-info.txt
+          grep -h '<testsuite ' RivuletAndroid/build/test-results/testPreviewUnitTest/TEST-*.xml
           sha256sum Rivulet-Android-TV.apk
       - uses: actions/upload-artifact@v4
         with:

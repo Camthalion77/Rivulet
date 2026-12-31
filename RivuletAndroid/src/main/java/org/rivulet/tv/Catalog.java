@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 final class Catalog {
     static final class Item {
         final String title, kind;
+        PlexDiscovery resource;
         String id="", summary="", info="", thumb="", art="", stream="", path="";
         long duration, offset;
         Item(String title,String kind) { this.title=title; this.kind=kind; }
